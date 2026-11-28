@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.4.0";
+  const VERSAO = "1.5.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -166,9 +166,17 @@
     const lista = [];
     if (!A.valido(c)) return lista;
     const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio), agora = Date.now();
-    (Array.isArray(daqui) ? daqui : daqui != null ? [daqui] : []).map(Number).filter((s) => s > 0).forEach((s) => lista.push((inicio - (agora + s * 1000)) / 60000));
+    (Array.isArray(daqui) ? daqui : daqui != null ? [daqui] : []).map(Number).filter((s) => s > 0).forEach((s) => { let alvo = agora + s * 1000; if (s >= 120) alvo = Math.round(alvo / 60000) * 60000; lista.push((inicio - alvo) / 60000); });
     (Array.isArray(em) ? em : em ? [em] : []).forEach((t) => { const m = String(t).match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/); if (m) lista.push((inicio - J.instante(m[1], m[2])) / 60000); });
     return lista.filter((m) => m >= 0).map((m) => Math.round(m * 1000) / 1000);
+  }
+  /* "me avisa a cada 1 hora até a reunião" -> avisos de agora até o início */
+  function aCada(c, min) {
+    min = Number(min); if (!(min > 0) || !A.valido(c)) return [];
+    const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio), agora = Date.now(), out = [];
+    const base = Math.ceil((agora + min * 60000) / 60000) * 60000; // minuto cheio
+    for (let t = base; t < inicio && out.length < 48; t += min * 60000) out.push(Math.round((t - agora) / 1000));
+    return out;
   }
   function juntarAvisos(c, extras) {
     if (!extras.length) return;
@@ -226,7 +234,8 @@
         if (r.alarme === true || (anterior && anterior.alarme && pendente.tipo === "confirmar")) c.alarme = true;
         if (c.lembrete == null && anterior && anterior.lembrete != null && pendente.tipo === "confirmar") c.lembrete = anterior.lembrete;
         const rc = r.compromisso || {};
-        juntarAvisos(c, avisosExtras(c, rc.avisosDaqui != null ? rc.avisosDaqui : r.avisosDaqui, rc.avisosEm != null ? rc.avisosEm : r.avisosEm));
+        const daqui0 = [].concat(rc.avisosDaqui != null ? rc.avisosDaqui : r.avisosDaqui || []).concat(aCada(c, rc.avisosACada || r.avisosACada));
+        juntarAvisos(c, avisosExtras(c, daqui0, rc.avisosEm != null ? rc.avisosEm : r.avisosEm));
         if (!A.valido(c)) { await dizer(resp && r.acao !== "agendar" ? resp : "Perdão, senhor, não peguei o dia ou o horário. Pode repetir?"); return porVoz && ouvirDeNovo(); }
         if (c.lembrete == null) return perguntarLembrete(c, id, porVoz);
         return pedirConfirmacao(c, id, porVoz);
@@ -250,7 +259,7 @@
       case "recusar": return recusar();
       case "lembrete": {
         if (!pendente || pendente.tipo !== "lembrete") return dizer(resp || variar(PRONTO, "pronto"));
-        const extras = avisosExtras(pendente.c, r.avisosDaqui, r.avisosEm);
+        const extras = avisosExtras(pendente.c, [].concat(r.avisosDaqui || []).concat(aCada(pendente.c, r.avisosACada)), r.avisosEm);
         let m = A.normalizarLembrete(r.minutos);
         if (extras.length) m = A.normalizarLembrete((m == null || m === -1 ? [] : m).concat(extras));
         if (m == null) { await dizer("Perdão, senhor. Quanto tempo antes devo lembrá-lo? Por exemplo, 30 minutos antes ou um dia antes."); return porVoz && ouvirDeNovo(); }
@@ -352,6 +361,28 @@
         await dizer(achados.length === 1 ? `Ligando para ${achados[0].nome}, senhor. Toque para chamar.` : `Encontrei ${achados.length} contatos, senhor: ${achados.map((c) => c.nome).join(", ")}. Qual deles?`);
         chat.append(el("div", { class: "msg jarbas" }, achados.length === 1 ? el("div", { class: "sub", text: K.formatar(achados[0].numero) }) : null, botoes)); rolar();
         return;
+      }
+      case "lembrete_periodico": {
+        const q = r.periodico || {};
+        const acada = Number(q.acada);
+        if (!(acada > 0)) { await dizer("De quanto em quanto tempo devo lembrá-lo, senhor?"); return porVoz && ouvirDeNovo(); }
+        const quando = (x) => { const m = String(x || "").match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/); return m ? J.instante(m[1], m[2]) : 0; };
+        const p = J.periodicos.criar({ titulo: q.titulo || "Lembrete", acada, inicio: quando(q.inicio), fim: quando(q.fim) });
+        const n = J.periodicos.vezes(p).length;
+        const semNtfy = J.avisos.ativo() ? "" : " Para tocar com o Jarbas fechado, ative os avisos em Ajustes › Lembretes.";
+        return dizer(`Combinado, senhor. Vou lembrá-lo de ${p.titulo.charAt(0).toLowerCase() + p.titulo.slice(1)} ${J.periodicos.descrever(p)} (${n} aviso${n > 1 ? "s" : ""}). O primeiro às ${J.fmtH(J.periodicos.vezes(p)[0] ? new Date(J.periodicos.vezes(p)[0] - 3 * 3600000).toISOString().slice(11, 16) : "")}.${semNtfy}`);
+      }
+      case "lembrete_parar": {
+        const P = J.periodicos;
+        let alvos = (Array.isArray(r.ids) ? r.ids : r.id ? [r.id] : []).map((i) => P.obter(i)).filter(Boolean);
+        if (!alvos.length && P.lista().length === 1) alvos = P.lista();
+        if (!alvos.length) { await dizer(P.lista().length ? "Qual lembrete devo parar, senhor? " + P.lista().map((p) => p.titulo).join(", ") + "." : "Não há lembretes repetidos ativos, senhor."); return porVoz && ouvirDeNovo(); }
+        alvos.forEach((p) => P.parar(p.id));
+        return dizer(alvos.length === 1 ? `Pronto, senhor. Parei o lembrete de ${alvos[0].titulo.charAt(0).toLowerCase() + alvos[0].titulo.slice(1)}.` : `Pronto, senhor. Parei ${alvos.length} lembretes.`);
+      }
+      case "lembretes_ver": {
+        const l = J.periodicos.lista();
+        return dizer(l.length ? `Lembretes repetidos ativos:\n${l.map((p) => `${p.titulo}: ${J.periodicos.descrever(p)}`).join(";\n")}.` : "Não há lembretes repetidos ativos, senhor.");
       }
       case "contatos_ver": {
         const l = J.contatos.lista();
@@ -541,6 +572,7 @@
   function contadorT() { const hoje = J.agora().data; const n = T.pendentes().filter((t) => t.prazo && t.prazo <= hoje).length; $("contador-t").hidden = !n; $("contador-t").textContent = n > 99 ? "99+" : String(n); }
   J.contatos.onMudou = () => { if (telaAtual === "ajustes") renderAjustes(); };
   T.renovar(); setInterval(() => T.renovar(), 10 * 60000);
+  J.periodicos.limpar(); J.periodicos.onMudou = () => { if (telaAtual === "tarefas") T.render(); J.avisos.sincronizar(); };
   T.onMudou = () => { contadorT(); if (telaAtual === "tarefas") T.render(); J.avisos.sincronizar(); };
   A.onMudou = () => { contador(); if (telaAtual === "agenda") A.render(); J.avisos.sincronizar(); if (telaAtual === "ajustes") renderAjustes(); };
 
@@ -622,11 +654,12 @@
     $("aviso-s").textContent = c.semHora ? "Para hoje" : "Prazo às " + J.fmtH(c.inicio);
     $("aviso").hidden = false;
     V.destravar(); V.som("aviso"); J.vibrar([200, 100, 200]);
+    if (c.periodico) { $("aviso-t").textContent = "⏰ " + c.titulo; $("aviso-s").textContent = `Lembrete ${c.numero} de ${c.total} · ${J.fmtH(c.inicio)}`; setTimeout(() => dizer(`Com licença, senhor. Lembrete: ${c.titulo}.`), 1100); return; }
     if (c.ehLista) { $("aviso-s").textContent = [c.semHora ? "Hoje" : "Às " + J.fmtH(c.inicio), c.local].filter(Boolean).join(" · "); T.mostrarLista(c.listaId); setTimeout(() => dizer(`Com licença, senhor. Lembrete da lista ${c.titulo}${c.semHora ? ", hoje" : ", às " + J.fmtH(c.inicio)}${c.local ? ": " + c.local : ""}.`), 1100); return; }
     setTimeout(() => dizer(`Com licença, senhor. Lembrete da tarefa: ${c.titulo}${c.semHora ? ", para hoje" : ", às " + J.fmtH(c.inicio)}.`), 1100);
   }
   $("aviso-ok").onclick = () => { $("aviso").hidden = true; avisoAtual = null; };
-  const verificar = () => { A.verificarLembretes(avisar); A.verificarLembretes(avisar, T.comoCompromissos()); };
+  const verificar = () => { A.verificarLembretes(avisar); A.verificarLembretes(avisar, T.comoCompromissos().concat(J.periodicos.comoCompromissos())); };
   setInterval(verificar, 2000);
   setTimeout(revisarAlarmes, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { T.renovar(); verificar(); contador(); contadorT(); if (telaAtual === "tarefas") T.render(); revisarAlarmes(); J.avisos.sincronizar(); if (telaAtual === "agenda") A.render(); } });

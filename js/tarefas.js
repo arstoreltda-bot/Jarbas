@@ -221,6 +221,7 @@
 
     if (!lst) {
       /* visão "Todas": por prazo */
+      if (J.periodicos) { const bp = J.periodicos.render(); if (bp) filhos.push(bp); }
       const hoje = J.agora().data, pend = todas.filter((t) => !t.feita);
       const doDia = (t) => t.prazo || "";
       [["Atrasadas", pend.filter((t) => doDia(t) && doDia(t) < hoje), "atras"], ["Hoje", pend.filter((t) => doDia(t) === hoje), ""], ["Próximas", pend.filter((t) => doDia(t) > hoje), ""], ["Sem prazo", pend.filter((t) => !doDia(t)), ""]]

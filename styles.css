@@ -262,3 +262,5 @@ a{color:var(--lat2)}
 .btn-tel span svg,.icone.tel svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
 .icone.tel{color:#4cd964}
 .ct-nome{appearance:none;background:none;border:0;color:var(--tinta);text-align:left;padding:0;font:inherit;flex:1}
+.tf-ico{flex:none;width:30px;text-align:center;font-size:20px}
+.tf-item .tf-txt:is(div){padding:8px 0}

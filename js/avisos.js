@@ -44,6 +44,7 @@
   };
 
   function textoAviso(c, m) {
+    if (c.periodico) return { titulo: "⏰ " + c.titulo, texto: `Lembrete ${c.numero} de ${c.total} · ${J.fmtH(c.inicio)}` };
     if (c.ehLista) return { titulo: "Lista: " + c.titulo, texto: [m > 0 ? J.rotuloDia(c.data).replace(" · ", ", ") + (c.semHora ? "" : ", às " + J.fmtH(c.inicio)) : c.semHora ? "Hoje" : "Agora (" + J.fmtH(c.inicio) + ")", c.local].filter(Boolean).join(" · ") };
     if (c.tarefa) {
       const dia = J.rotuloDia(c.data).replace(" · ", ", ");
@@ -68,7 +69,7 @@
     try {
       const agora = Date.now();
       const desejados = {};
-      J.agenda.expandir(J.addDias(J.agora().data, -1), J.addDias(J.agora().data, 4)).concat(J.tarefas ? J.tarefas.comoCompromissos() : []).forEach((c) => {
+      J.agenda.expandir(J.addDias(J.agora().data, -1), J.addDias(J.agora().data, 4)).concat(J.tarefas ? J.tarefas.comoCompromissos() : []).concat(J.periodicos ? J.periodicos.comoCompromissos() : []).forEach((c) => {
         if (!J.agenda.valido(c)) return;
         const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
         J.listaLembretes(c.lembrete).forEach((m) => {
@@ -77,7 +78,7 @@
           const seq = "j" + hash([c.id, c.titulo, c.data, c.inicio, c.local, m].join("|")) + Math.round(m * 60);
           desejados[seq] = { quando, c, m };
           /* repetições: o aviso volta a tocar a cada minuto, para não passar despercebido */
-          for (let k = 1; k <= S.repeticoes(); k++) desejados[seq + "r" + k] = { quando: quando + k * 60000, c, m, repeticao: k };
+          for (let k = 1; !c.periodico && k <= S.repeticoes(); k++) desejados[seq + "r" + k] = { quando: quando + k * 60000, c, m, repeticao: k };
         });
       });
       const feitos = agendados();
