@@ -118,7 +118,7 @@ window.J = window.J || {};
     const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
     const redondo = (m) => m === 0 || (Number.isInteger(m) && (m < 60 || (m < 1440 && m % 15 === 0) || m % 1440 === 0));
     const partes = l.map((m, i) => {
-      if (redondo(m) && !(l.length > 4 && (i === 0 || i === l.length - 1)) && !(c.repetir && m >= 120 && m % 1440 !== 0)) return J.rotuloLembrete(m).replace(/^aviso /, "");
+      if (redondo(m) && !(l.length > 4 && (i === 0 || i === l.length - 1)) && !(l.length > 1 && m >= 120 && m % 1440 !== 0) && !(c.repetir && m >= 120 && m % 1440 !== 0)) return J.rotuloLembrete(m).replace(/^aviso /, "");
       const t = new Date(inicio - m * 60000);
       const p = new Intl.DateTimeFormat("en-CA", { timeZone: J.TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).formatToParts(t);
       const g = (k) => p.find((x) => x.type === k).value;
@@ -128,7 +128,10 @@ window.J = window.J || {};
       const dia = c.repetir ? (dif === 0 ? "no dia" : dif === 1 ? "na véspera" : `${dif} dias antes`) : J.rotuloDia(d).replace(/^(Hoje|Amanhã) · .*/, (x, a) => a.toLowerCase());
       return `${dia} às ${J.fmtH(h)}${g("second") !== "00" ? ` e ${Number(g("second"))} s` : ""}`;
     });
-    if (partes.length > 4) return `${partes.length} avisos, de ${partes[0]} até ${partes[partes.length - 1]}`;
+    /* só resume quando os avisos são em intervalo igual ("a cada 1 hora"); senão lista cada um */
+    const difs = l.slice(1).map((m, i) => Math.round((l[i] - m) * 60));
+    const iguais = difs.length >= 4 && difs.every((d) => d === difs[0]);
+    if (iguais) { const d = difs[0] / 60; return `${partes.length} avisos a cada ${d % 60 === 0 ? (d === 60 ? "1 hora" : d / 60 + " horas") : d + " min"}, de ${partes[0]} até ${partes[partes.length - 1]}`; }
     return (partes.length > 1 ? "avisos " + partes.slice(0, -1).join(", ") + " e " + partes[partes.length - 1] : "aviso " + partes[0]);
   };
   J.saudacao = () => { const h = Number(J.agora().hora.slice(0, 2)); return h < 5 ? "Boa noite" : h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite"; };
