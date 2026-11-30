@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.6.1";
+  const VERSAO = "1.7.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -219,6 +219,11 @@
 
   /* ---------- executar a decisão do cérebro ---------- */
   async function executar(r, porVoz) {
+    /* a IA disse que não sabe / não tem acesso, ou não respondeu nada: pesquisa na internet */
+    if ((r.acao === "conversa" || !r.acao) && G.temChave() && (r.transcricao || r.pergunta || r._texto)) {
+      const rr = String(r.resposta || "");
+      if (!rr.trim() || /n[aã]o (tenho|consigo|posso) (acesso|acessar|ver|consultar|pesquisar|saber)|tempo real|n[aã]o sei (dizer|informar)|n[aã]o tenho (essa|essas|informa)|como (uma )?ia/i.test(rr)) r = { acao: "pesquisar", pergunta: r.pergunta || r.transcricao || r._texto };
+    }
     const resp = (r.resposta || "").trim();
     switch (r.acao) {
       case "agendar":
@@ -425,6 +430,19 @@
         const itens = l.map((t) => `${t.importante ? "★ " : ""}${T.textoItem(t)}${t.prazo ? " (" + T.rotuloPrazo(t) + ")" : ""}`);
         return dizer(`O senhor tem ${l.length === 1 ? "1 tarefa " + qual : l.length + " tarefas " + qual + "s"}${periodo}:\n${itens.join(";\n")}.`);
       }
+      case "clima": {
+        try { return dizer(await J.clima.previsao(r.cidade, r.dia)); }
+        catch (e) {
+          if (e.message === "local") { await dizer("Para dizer o clima daqui, preciso da sua localização, senhor. Toque em Permitir quando o iPhone perguntar, ou diga a cidade, por exemplo: \"como está o tempo em Campinas\"."); return porVoz && ouvirDeNovo(); }
+          if (e.message === "cidade") { await dizer(`Não encontrei a cidade ${r.cidade}, senhor. Pode repetir?`); return porVoz && ouvirDeNovo(); }
+          return dizer("Não consegui buscar a previsão agora, senhor. Confira a internet.");
+        }
+      }
+      case "pesquisar": {
+        estado("pensando"); const pens = digitando();
+        try { const t = await G.pesquisar(r.pergunta || ""); pens.remove(); estado(); return dizer(t); }
+        catch (e) { pens.remove(); estado(); return dizer(resp || "Não consegui pesquisar agora, senhor. Tente de novo em instantes."); }
+      }
       case "voz": {
         J.store.set("voz.modo", r.modo === "premium" ? "premium" : "iphone");
         if (telaAtual === "ajustes") renderAjustes();
@@ -501,6 +519,7 @@
       else { minha.textContent = tr; minha.classList.remove("carregando"); historico.push({ de: "eu", texto: tr, t: Date.now(), voz: true }); salvarHist(); }
     }
     ocupado = false;
+    if (r && ent.texto && !r._texto) r._texto = ent.texto;
     try { await executar(r, porVoz); if (r.tecnico) bolha("jarbas", r.tecnico, "tecnico"); } catch (e) { console.error(e); }
   }
   function enviarTexto(t) { t = String(t || "").trim(); if (!t) return; if (escuta) escuta.cancelar(); if (ocupado) { J.ui.toast("Um instante, senhor…"); return; } V.destravar(); processar({ texto: t }); }

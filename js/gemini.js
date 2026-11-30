@@ -130,6 +130,26 @@
     }
     throw ultimo;
   };
+  /* pesquisa na internet (Google Search pelo próprio Gemini) e responde em texto curto */
+  G.pesquisar = async function (pergunta) {
+    const ag = J.agora();
+    const corpo = {
+      systemInstruction: { parts: [{ text: `Você é o Jarbas, mordomo de IA do Alison (trate-o por "senhor"). Hoje é ${ag.data}, ${ag.hora}, fuso de Brasília. Pesquise na internet e responda em português do Brasil, em no máximo 3 frases curtas, próprias para serem lidas em voz alta (sem markdown, sem links, sem listas).` }] },
+      contents: [{ role: "user", parts: [{ text: pergunta }] }],
+      tools: [{ google_search: {} }],
+      generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
+    };
+    const fila = [G.modelo()].concat(G.reservas()).filter((m, i, a) => a.indexOf(m) === i && /2\.5|latest/.test(m));
+    let ultimo;
+    for (const modelo of fila) {
+      try {
+        const j = await chamar(`models/${modelo}:generateContent`, corpo, { timeout: 25000 });
+        const t = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((p) => p.text || "").join("").trim();
+        if (t) return t.replace(/\*\*/g, "").replace(/\[\d+\]/g, "");
+      } catch (e) { ultimo = e; if (e.tipo === "chave" || e.tipo === "rede") throw e; }
+    }
+    throw ultimo || new Error("sem resposta");
+  };
   async function gerar(modelo, sistema, partes, temperatura) {
     const corpo = {
       systemInstruction: { parts: [{ text: sistema }] },

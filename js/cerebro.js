@@ -30,6 +30,8 @@ LISTAS: as tarefas ficam em listas por assunto ("Geral" é a padrão; outras com
 - "lista_enviar": mandar/compartilhar a lista pelo WhatsApp. "id" = id da lista ("" = Geral).
 - "listas_ver": ele quer saber quais listas tem.
 Para "comprei tudo"/"já peguei o arroz" use "tarefa_concluir"; para "nova compra"/"desmarca tudo da lista" use "tarefa_concluir" com "desfazer": true e "filtro" {"status":"feitas","lista":"nome"}.
+CLIMA: perguntas sobre tempo, clima, chuva, temperatura, previsão = {"acao":"clima","cidade":"" (vazio = onde ele está),"dia":"AAAA-MM-DD" (vazio = hoje)}.
+PESQUISA: perguntas que precisam de informação atual ou da internet (notícias, resultado de jogo, preço, cotação do dólar, horário de funcionamento, quem ganhou, o que aconteceu, endereço de um lugar) = {"acao":"pesquisar","pergunta":"a pergunta completa e clara"}. Perguntas de conhecimento geral que você sabe responder bem = "conversa" com a resposta. Nunca diga que não tem acesso à internet: use "pesquisar".
 VOZ: "usa a voz premium" / "liga a voz premium" = {"acao":"voz","modo":"premium"}; "volta a voz do iPhone" / "desliga a voz premium" = {"acao":"voz","modo":"iphone"}.
 LEMBRETES QUE SE REPETEM "A CADA X": quando ele pedir para ser lembrado/avisado/notificado "a cada X minutos/horas" ("me lembra de beber água a cada 1 hora", "me avisa a cada 30 minutos até as 18h", "me notifica de hora em hora hoje"), use "lembrete_periodico" com "periodico" = {"titulo":"Beber água","acada":minutos,"inicio":"AAAA-MM-DDTHH:MM" ou "" (vazio = começa daqui a um intervalo),"fim":"AAAA-MM-DDTHH:MM" ou "" (vazio = até as 22h de hoje)}. É para HOJE (CONTEXTO.agora.data) a menos que ele diga outro dia. NUNCA pergunte "quanto tempo antes" nesse caso e não crie compromisso. IMPORTANTE: vários avisos em dias/horários diferentes ("me avisa segunda às 7h, sábado às 10h e domingo às 10h e às 16h") são avisos ÚNICOS, um em cada horário: coloque cada um em "avisosEm" e NUNCA use "avisosACada" nem intervalo. Só use "avisosACada" se ele disser literalmente "a cada" / "de hora em hora". Se for "a cada X" até um compromisso ("reunião às 18h, me avisa a cada 1 hora até lá"), use "agendar" com "avisosACada": minutos dentro de "compromisso". "lembrete_parar": parar um lembrete repetido ("para de me lembrar da água"); "ids" de CONTEXTO.periodicos. "lembretes_ver": quais lembretes repetidos estão ativos.
 CONTATOS E LIGAÇÕES (contatos guardados no Jarbas, em CONTEXTO.contatos):
@@ -44,7 +46,7 @@ Se CONTEXTO.pendente existir e ele pedir uma mudança no que está pendente (out
 Em "resposta", para agendar e remarcar, escreva uma frase curta de confirmação; o app mostra os detalhes.${J.financas && J.financas.ativo ? "\n" + J.financas.instrucoes() : ""}
 
 Responda SOMENTE com JSON neste formato:
-{"transcricao":"","acao":"","compromisso":{"titulo":"","data":"AAAA-MM-DD","inicio":"HH:MM","fim":"","diaInteiro":false,"local":"","calendario":"Pessoal","lembrete":null,"alarme":false,"repetir":"","ate":"","avisosDaqui":[],"avisosEm":[]},"soData":"","id":"","ids":[],"filtro":null,"tarefas":[],"tarefa":null,"lista":null,"contato":null,"periodico":null,"avisosACada":null,"desfazer":false,"minutos":null,"alarme":false,"avisosDaqui":[],"avisosEm":[],"resposta":""}`;
+{"transcricao":"","acao":"","compromisso":{"titulo":"","data":"AAAA-MM-DD","inicio":"HH:MM","fim":"","diaInteiro":false,"local":"","calendario":"Pessoal","lembrete":null,"alarme":false,"repetir":"","ate":"","avisosDaqui":[],"avisosEm":[]},"soData":"","id":"","ids":[],"filtro":null,"tarefas":[],"tarefa":null,"lista":null,"contato":null,"periodico":null,"avisosACada":null,"cidade":"","dia":"","pergunta":"","desfazer":false,"minutos":null,"alarme":false,"avisosDaqui":[],"avisosEm":[],"resposta":""}`;
   }
 
   function contexto(pendente, historico) {
@@ -98,6 +100,12 @@ Responda SOMENTE com JSON neste formato:
     const hoje = J.agora().data;
     if (/^(liga|ativa|usa|coloca|muda para|troca para)( a)? voz premium$/.test(t) || /^voz premium$/.test(t)) return { acao: "voz", modo: "premium" };
     if (/^(volta|usa|coloca|muda|troca|desliga)( para| pra)?( a)? voz (do iphone|normal|padrao)$/.test(t) || /^desliga( a)? voz premium$/.test(t)) return { acao: "voz", modo: "iphone" };
+    if (/\b(clima|previsao do tempo|vai chover|esta chovendo|temperatura|como (esta|vai estar|ta) o tempo|faz frio|faz calor|guarda.chuva)\b/.test(t) && t.split(" ").length <= 12) {
+      const dia = /depois de amanha/.test(t) ? J.addDias(hoje, 2) : /amanha/.test(t) ? J.addDias(hoje, 1) : "";
+      const cm = t.match(/\b(?:em|no|na|de) ([a-z][a-z ]{2,30}?)(?: hoje| amanha| depois de amanha|$)/);
+      const cidade = cm && !/^(hoje|amanha|agora|semana|tempo)$/.test(cm[1]) ? cm[1] : "";
+      return { acao: "clima", cidade, dia };
+    }
     if (/^que horas? (sao|e)( agora)?$/.test(t)) return { acao: "conversa", resposta: `São ${J.fmtH(J.agora().hora)}, senhor.` };
     if (/^que dia (e|eh) hoje$|^hoje e que dia$/.test(t)) return { acao: "conversa", resposta: `Hoje é ${J.rotuloDiaLongo(hoje).toLowerCase()}, senhor.` };
     const periodo = (x) => /amanha/.test(x) ? [J.addDias(hoje, 1), J.addDias(hoje, 1)] : /semana/.test(x) ? [hoje, J.addDias(hoje, (7 - J.diaSemana(hoje)) % 7)] : /mes/.test(x) ? [hoje, J.dStr(new Date(Date.UTC(+hoje.slice(0, 4), +hoje.slice(5, 7), 0)))] : /hoje/.test(x) ? [hoje, hoje] : null;
