@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.5.1";
+  const VERSAO = "1.5.2";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -433,7 +433,13 @@
           if (!l.length) return dizer(`O senhor não tem nada marcado ${fraseperiodo(r.filtro)}.`);
           const umDia = (r.filtro.ate || r.filtro.de) === r.filtro.de;
           const itens = l.map((c) => `${umDia ? "" : J.rotuloDia(c.data).replace(" · ", ", ") + ", "}${c.diaInteiro ? "o dia inteiro" : "às " + J.fmtH(c.inicio)}: ${c.titulo}`);
-          return dizer(`${fraseperiodo(r.filtro, true)}, o senhor tem ${l.length === 1 ? "1 compromisso" : l.length + " compromissos"}:\n${itens.join(";\n")}.`);
+          if (umDia) return dizer(`${fraseperiodo(r.filtro, true)}, o senhor tem ${l.length === 1 ? "1 compromisso" : l.length + " compromissos"}:\n${itens.join(";\n")}.`);
+          /* vários dias: diz em quais dias, sem parecer um compromisso contínuo */
+          const dias = [...new Set(l.map((c) => c.data))].map((d) => d.slice(8) + "/" + d.slice(5, 7));
+          const listaDias = dias.length === 1 ? "no dia " + dias[0] : "nos dias " + dias.slice(0, -1).join(", ") + " e " + dias[dias.length - 1];
+          const ate = r.filtro.ate && r.filtro.ate >= r.filtro.de ? r.filtro.ate : r.filtro.de;
+          const fmt = (d) => d.slice(8) + "/" + d.slice(5, 7);
+          return dizer(`Entre ${fmt(r.filtro.de)} e ${fmt(ate)}, o senhor tem ${l.length === 1 ? "1 compromisso" : l.length + " compromissos"}, ${listaDias}:\n${itens.join(";\n")}.`);
         }
         return dizer(resp || "Sua agenda está livre, senhor.");
       }
