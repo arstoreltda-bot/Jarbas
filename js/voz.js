@@ -160,7 +160,9 @@
   V.ligada = () => J.store.get("voz.ligada", true);
   /* pedido do Alison (26/11): usar a voz de mordomo de IA (Premium, Charon) */
   if (J.store.get("voz.migr", 0) < 1) { J.store.set("voz.modo", "premium"); J.store.set("voz.premium", "Charon"); J.store.set("voz.migr", 1); }
-  V.modo = () => J.store.get("voz.modo", "premium");        // "iphone" (instantânea) | "premium" (Google, mais lenta)
+  /* 30/11: para poupar a cota grátis, a voz padrão passa a ser a do iPhone (a Premium liga no botão ou por voz) */
+  if (J.store.get("voz.migr", 0) < 2) { J.store.set("voz.modo", "iphone"); J.store.set("voz.migr", 2); }
+  V.modo = () => J.store.get("voz.modo", "iphone");        // "iphone" (instantânea) | "premium" (Google, mais lenta)
   V.vozPremium = () => J.store.get("voz.premium", "Charon");
   V.vozIphone = () => J.store.get("voz.iphone", "");
   V.VOZES_PREMIUM = [["Charon", "Charon · grave e informativa"], ["Orus", "Orus · firme"], ["Iapetus", "Iapetus · clara"], ["Algenib", "Algenib · rouca"], ["Rasalgethi", "Rasalgethi · informativa"], ["Schedar", "Schedar · equilibrada"], ["Enceladus", "Enceladus · suave"], ["Fenrir", "Fenrir · animada"]];

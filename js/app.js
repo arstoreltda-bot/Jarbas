@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.5.2";
+  const VERSAO = "1.6.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -425,6 +425,11 @@
         const itens = l.map((t) => `${t.importante ? "★ " : ""}${T.textoItem(t)}${t.prazo ? " (" + T.rotuloPrazo(t) + ")" : ""}`);
         return dizer(`O senhor tem ${l.length === 1 ? "1 tarefa " + qual : l.length + " tarefas " + qual + "s"}${periodo}:\n${itens.join(";\n")}.`);
       }
+      case "voz": {
+        J.store.set("voz.modo", r.modo === "premium" ? "premium" : "iphone");
+        if (telaAtual === "ajustes") renderAjustes();
+        return dizer(r.modo === "premium" ? "Pronto, senhor. Estou usando a voz Premium. Ela gasta a cota grátis do Google; quando acabar, volto sozinho para a voz do iPhone." : "Pronto, senhor. Voltei para a voz do iPhone.");
+      }
       case "naoentendi": await dizer("Perdão, senhor, não consegui ouvir bem. Pode repetir?"); return porVoz && ouvirDeNovo();
       case "perguntar": await dizer(resp || "Pode me dar mais detalhes, senhor?"); return porVoz && ouvirDeNovo();
       case "listar": {
@@ -466,6 +471,7 @@
     try {
       // atalhos instantâneos para respostas simples digitadas
       if (ent.texto && pendente) { const l = J.cerebro.local(ent.texto, pendente); if (["confirmar", "recusar", "lembrete"].includes(l.acao)) r = l; }
+      if (!r && ent.texto) r = J.cerebro.rapido(ent.texto); // resolve sem a IA quando dá
       if (!r && ent.texto && /^\s*(jarbas[,\s]*)?(a\s+)?paz\s+(de\s+deus|do\s+senhor)[\s,]*(jarbas)?[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(["Amém, senhor.", "Amém, senhor. Em que posso ajudá-lo?", "Amém, senhor. Às suas ordens."], "amem") };
       if (!r && ent.texto && /^\s*(oi|olá|ola|ei|ô)?[,\s]*jarbas[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(PRONTO, "pronto") };
       if (!r) {
