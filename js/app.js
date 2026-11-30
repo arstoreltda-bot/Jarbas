@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.6.0";
+  const VERSAO = "1.6.1";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -526,9 +526,13 @@
     if (!auto && !nova) { V.som("ouvir"); await J.sleep(160); }
     try {
       escuta = await V.ouvir({
-        esperaInicial: auto ? 6000 : 9000,
+        esperaInicial: auto ? 6000 : 20000,
+        /* tocou no microfone: grava até o senhor tocar em Enviar (sem cortar por silêncio), até 5 min.
+           conversa contínua (microfone abriu sozinho): envia após uma pausa maior */
+        silencio: auto ? 2200 : Infinity,
+        maximo: auto ? 60000 : 300000,
         onNivel: (n) => { orbeG.style.transform = `scale(${1 + n * 0.35})`; },
-        onFala: () => { txt.textContent = "Estou ouvindo… toque quando terminar"; },
+        onFala: () => { txt.textContent = auto ? "Estou ouvindo…" : "Estou ouvindo… toque em Enviar quando terminar"; },
       });
     } catch (e) {
       ov.hidden = true; estado(); escuta = null;
