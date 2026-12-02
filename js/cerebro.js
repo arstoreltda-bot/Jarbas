@@ -21,6 +21,8 @@ TAREFAS (separadas da agenda). Compromisso = algo marcado num dia/horário em qu
 - "tarefa_concluir": ele fez/terminou/concluiu/já pagou. "ids" com as tarefas citadas; se ele disser "todas as de hoje" etc., use "filtro" (abaixo) em vez de ids. "desfazer": true se ele pedir para reabrir/desmarcar como feita.
 - "tarefa_apagar": apagar/excluir/remover tarefas. Mesmas regras de "cancelar": citadas → "ids"; TODAS de um período ou TODAS as concluídas → "filtro"; singular ambíguo → "perguntar" listando as opções.
 - "tarefa_listar": ver as tarefas ("quais minhas tarefas?", "o que tenho pra fazer hoje?", "o que já fiz?"). Preencha só "filtro"; deixe "resposta" vazia.
+  CATEGORIAS de tarefas = as listas (CONTEXTO.listas). "fala as tarefas da categoria Música", "quais as tarefas do Mercado Livre" = "tarefa_listar" com filtro.lista = nome da categoria. O app é quem pergunta se ele quer ouvir todas, uma por vez ou uma categoria.
+- "tarefa_categoria": SOMENTE quando CONTEXTO.pendente.tipo for "categorias" (o Jarbas perguntou quais categorias de tarefas falar). "escolha": "todas" (todas de uma vez / as outras / o resto), "uma_por_uma" (uma por vez / por categoria), "sim" (pode, a próxima, quero), "nao" (não, só isso, chega), "qual" (quer escolher mas não disse qual) ou o NOME de uma categoria de CONTEXTO.pendente.categorias.
 - "tarefa_editar": mudar uma tarefa (novo prazo, novo nome, aviso). "id" + "tarefa" só com os campos que mudam.
 "filtro" de tarefas: {"status":"pendentes"|"feitas"|"todas","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","termo":"","atrasadas":false,"semPrazo":false,"lista":""}. Sem período = todas as pendentes. "Hoje" = de e ate de hoje (o app inclui as atrasadas). "lista" = nome da lista quando ele falar de uma lista ("o que falta na lista do mercado"). As tarefas existentes estão em CONTEXTO.tarefas e as listas em CONTEXTO.listas.
 LISTAS: as tarefas ficam em listas por assunto ("Geral" é a padrão; outras como "Mercado Livre", "Compras do mercado", "Casa"). Em cada tarefa de "tarefas", preencha "lista" com o nome da lista quando ele citar uma ("adiciona arroz na lista do mercado" → lista "Compras do mercado" se existir parecida em CONTEXTO.listas; senão use o nome que ele disse, e o app cria). Em listas de compras, cada produto é um item separado; quantidade vai em "qtd" ("2 kg", "3", "1 caixa") e o título é só o produto ("Arroz"). Ações de listas:
@@ -52,7 +54,7 @@ Responda SOMENTE com JSON neste formato:
 
   function contexto(pendente, historico) {
     const ag = J.agora();
-    const p = pendente ? { tipo: pendente.tipo, id: pendente.id || undefined, ids: pendente.ids || undefined, compromisso: pendente.ids ? undefined : pendente.c } : null;
+    const p = pendente ? { tipo: pendente.tipo, id: pendente.id || undefined, ids: pendente.ids || undefined, compromisso: pendente.ids ? undefined : pendente.c, categorias: pendente.nomes ? pendente.nomes.map((n) => n.nome) : undefined } : null;
     return {
       agora: { data: ag.data, diaDaSemana: J.DIAS[J.diaSemana(ag.data)], hora: ag.hora + ":" + String(new Date().getSeconds()).padStart(2, "0") },
       compromissos: J.agenda.paraIA(),
@@ -134,10 +136,41 @@ Responda SOMENTE com JSON neste formato:
     if ((m = t.match(/^(o que|quais?)( (eu|que eu))? (tenho|compromissos? (eu )?tenho)( de| pra| para)? (hoje|amanha|essa semana|esta semana|nessa semana|na semana|esse mes|este mes|nesse mes|no mes)$/)) || (m = t.match(/^(minha agenda|meus compromissos)( de| da| do| pra| para)? (hoje|amanha|semana|essa semana|mes|esse mes)$/))) {
       const p = periodo(m[m.length - 1]); if (p) return { acao: "listar", filtro: { de: p[0], ate: p[1] } };
     }
+    const cat = C.pedidoCategoria(t, criando, hoje, diaDe);
+    if (cat) return cat;
     if (/^(quais|me (diz|fala|mostra))( sao)?( as)? (minhas )?tarefas( pendentes)?$|^o que (eu )?tenho (pra|para) fazer$/.test(t)) return { acao: "tarefa_listar", filtro: { status: "pendentes" } };
     if (/^o que (eu )?tenho (pra|para) fazer hoje$|^(quais|minhas) tarefas de hoje$/.test(t)) return { acao: "tarefa_listar", filtro: { status: "pendentes", de: hoje, ate: hoje } };
     if (/^quais (sao )?(as )?(minhas )?listas$/.test(t)) return { acao: "listas_ver" };
     if (/^quais (sao )?(os )?(meus )?contatos$/.test(t)) return { acao: "contatos_ver" };
+    return null;
+  };
+
+  /* "fala as tarefas da categoria Música", "quais as tarefas do Mercado Livre", "e a de compras?" */
+  C.pedidoCategoria = function (t, criando, hoje, diaDe) {
+    const T = J.tarefas; if (!T || criando) return null;
+    if (!/^(quais|qual|fala|fale|me fala|me fale|diz|diga|me diz|me diga|mostra|me mostra|le|leia|me le|o que (tem|falta|tenho)|tarefas?|categoria|e (as|a|o|os|da|de|do)|e (as |a )?(tarefas? )?(da|de|do))\b/.test(t)) return null;
+    const m = t.match(/\b(?:tarefas?|categoria|lista|itens)\s+(?:(?:da|de|do|na|no)\s+)?(?:(?:categoria|lista)\s+)?(?:(?:da|de|do)\s+)?(.+)$/);
+    if (!m) return null;
+    const quando = /\b(hoje|amanha|depois de amanha)\b/.test(t) ? diaDe(t) : "";
+    const n = m[1].replace(/\b(pra|para) (hoje|amanha|depois de amanha)\b|\b(de |pra |para )?(hoje|amanha|depois de amanha)\b|\b(pra|para) mim\b|\bpor favor\b|\bpendentes?\b|\bque (eu )?tenho\b/g, " ").replace(/\s+/g, " ").trim();
+    if (!n || /^(hoje|amanha|semana|mes|fazer|pendentes?|todas?|minhas|as|categorias|listas)$/.test(n)) return null;
+    const ls = T.listas(), sa = J.semAcento;
+    const l = /^geral$/.test(n) ? T.GERAL : ls.find((x) => sa(x.nome) === n) || ls.find((x) => n.length >= 4 && new RegExp("(^| )" + n.replace(/[.*+?^${}()|[\]\\]/g, "") + "( |$)").test(sa(x.nome)));
+    if (!l) return null;
+    return { acao: "tarefa_listar", filtro: Object.assign({ status: "pendentes", lista: l.nome }, quando ? { de: quando, ate: quando } : {}) };
+  };
+
+  /* resposta à pergunta "quais categorias de tarefas falar?" (resolve sem a IA) */
+  C.categoria = function (texto, p) {
+    let t = J.semAcento(texto).trim().replace(/^(jarbas|ei jarbas|oi jarbas)[,\s]+/, "").replace(/[?!.,;]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!t || !p) return null;
+    const nomes = (p.nomes || []).slice().sort((a, b) => b.nome.length - a.nome.length);
+    for (const g of nomes) { const n = J.semAcento(g.nome); if (new RegExp("(^| )" + n.replace(/[.*+?^${}()|[\]\\]/g, "") + "( |$)").test(t)) return { acao: "tarefa_categoria", escolha: g.id === "" ? "geral" : g.id }; }
+    if (/uma (por|de cada|a) (uma|vez)|uma de cada vez|uma categoria por vez|por categoria|cada categoria|separad|uma por uma|uma a uma/.test(t)) return { acao: "tarefa_categoria", escolha: "uma_por_uma" };
+    if (/\b(todas|todos|tudo|de uma vez|de uma so vez|junto|outras|resto|restantes|demais)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "todas" };
+    if (/^(nao|nenhuma|so isso|chega|era isso|mais nada|deixa|esquece|obrigad|ta bom|esta bom|tudo bem|pode parar|para)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "nao" };
+    if (/\b(especifica|escolher|qual|quais)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "qual" };
+    if (/^(sim|pode|quero|claro|ok|isso|manda|fala|proxima|a proxima|continua|segue|bora|vai|com certeza|positivo)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "sim" };
     return null;
   };
 
