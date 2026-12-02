@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.8.0";
+  const VERSAO = "1.9.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -278,6 +278,79 @@
   }
 
   /* ---------- executar a decisão do cérebro ---------- */
+  /* ---------- tarefas por categoria (as listas são as categorias) ---------- */
+  function gruposTarefas(f) {
+    const l = T.filtrar(Object.assign({}, f, { lista: "" }));
+    const ordem = [T.GERAL].concat(T.listas());
+    return ordem.map((x) => ({ id: x.id || "", nome: x.nome, compras: x.tipo === "compras", itens: l.filter((t) => (t.lista || "") === (x.id || "")) })).filter((g) => g.itens.length);
+  }
+  const eOu = (a, j = "e") => (a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + ` ${j} ` + a[a.length - 1]);
+  function textoGrupo(g) {
+    const n = g.itens.length;
+    const itens = g.itens.map((t) => `${t.importante ? "★ " : ""}${T.textoItem(t)}${!g.compras && t.prazo ? " (" + T.rotuloPrazo(t) + ")" : ""}`);
+    return g.compras ? `Em ${g.nome}, ${n === 1 ? "falta 1 item" : "faltam " + n + " itens"}:\n${itens.join(";\n")}.`
+      : `Em ${g.nome}, ${n === 1 ? "1 tarefa" : n + " tarefas"}:\n${itens.join(";\n")}.`;
+  }
+  function chipsCategorias(p, restantes) {
+    if (p.chips) p.chips.remove();
+    const chips = el("div", { class: "chips" });
+    const add = (rot, val) => chips.append(el("button", { class: "chip", type: "button", text: rot, onclick: () => enviarTexto(val) }));
+    if (restantes.length > 1) add(p.falados.length ? "Todas as outras" : "Todas de uma vez", "todas");
+    if (!p.falados.length) add("Uma por uma", "uma por uma");
+    restantes.forEach((g) => add(g.nome, g.nome));
+    if (p.falados.length) add("Só isso", "só isso");
+    chat.append(chips); p.chips = chips; rolar();
+  }
+  /* "O senhor tem 6 tarefas em 3 categorias: ... Prefere que eu fale todas de uma vez, uma por vez, ou alguma específica?" */
+  function perguntarCategorias(f, gs, porVoz) {
+    descartarPendente();
+    const p = { tipo: "categorias", f: Object.assign({}, f, { lista: "" }), falados: [], nomes: gs.map((g) => ({ id: g.id, nome: g.nome })) };
+    pendente = p; chipsCategorias(p, gs);
+    const total = gs.reduce((s, g) => s + g.itens.length, 0);
+    const periodo = f.de ? " " + fraseperiodo(f) : "";
+    const cats = eOu(gs.map((g) => `${g.nome}, com ${g.itens.length}`));
+    return dizer(`O senhor tem ${total} tarefas pendentes${periodo}, em ${gs.length} categorias: ${cats}. Prefere que eu fale todas de uma vez, uma categoria por vez, ou alguma categoria específica?`).then(() => porVoz && ouvirDeNovo());
+  }
+  /* depois de falar uma categoria: pergunta se quer ouvir mais alguma */
+  function maisCategorias(f, falada, porVoz, p) {
+    const base = Object.assign({}, f, { lista: "" });
+    p = p || { tipo: "categorias", f: base, falados: [] };
+    if (falada && !p.falados.includes(falada.id || "")) p.falados.push(falada.id || "");
+    const restantes = gruposTarefas(p.f).filter((g) => !p.falados.includes(g.id));
+    if (!restantes.length) { if (pendente === p) { if (p.chips) p.chips.remove(); pendente = null; } return; }
+    if (pendente !== p) descartarPendente();
+    p.nomes = restantes.map((g) => ({ id: g.id, nome: g.nome }));
+    pendente = p; chipsCategorias(p, restantes);
+    const frase = p.modo === "seq" ? `Deseja ouvir a próxima, ${restantes[0].nome}?`
+      : restantes.length === 1 ? `Deseja ouvir também ${restantes[0].nome}, senhor?`
+      : `Deseja ouvir mais alguma categoria, senhor? Ainda tem ${eOu(restantes.map((g) => g.nome))}.`;
+    return dizer(frase).then(() => porVoz && ouvirDeNovo());
+  }
+  async function escolherCategoria(r, porVoz) {
+    const p = pendente && pendente.tipo === "categorias" ? pendente : null;
+    if (!p) return dizer("Pois não, senhor. Diga, por exemplo: quais são minhas tarefas.");
+    const restantes = gruposTarefas(p.f).filter((g) => !p.falados.includes(g.id));
+    const fim = () => { if (p.chips) p.chips.remove(); if (pendente === p) pendente = null; };
+    let e = String(r.escolha || "").trim() || "qual";
+    if (!restantes.length) { fim(); return dizer("Já falei todas as categorias, senhor."); }
+    /* a IA pode mandar o nome da categoria: acho o id */
+    if (!["todas", "uma_por_uma", "sim", "nao", "qual", "geral"].includes(e)) {
+      const g = restantes.find((x) => x.id === e) || restantes.find((x) => J.semAcento(x.nome) === J.semAcento(e)) || restantes.find((x) => J.semAcento(e).includes(J.semAcento(x.nome)) || J.semAcento(x.nome).includes(J.semAcento(e)));
+      if (!g) { const ja = gruposTarefas(p.f).find((x) => J.semAcento(x.nome) === J.semAcento(e) || x.id === e); if (ja) e = ja.id; else { await dizer(`Não encontrei essa categoria, senhor. Tenho ${eOu(restantes.map((x) => x.nome), "e")}.`); return porVoz && ouvirDeNovo(); } }
+      else e = g.id;
+    }
+    if (e === "geral") e = "";
+    if (e === "nao") { fim(); return dizer("Perfeitamente, senhor."); }
+    if (e === "todas") { fim(); return dizer(restantes.map(textoGrupo).join("\n\n")); }
+    if (e === "qual" || (e === "sim" && p.modo !== "seq" && restantes.length > 1)) { await dizer(`Qual delas, senhor? ${eOu(restantes.map((x) => x.nome), "ou")}?`); return porVoz && ouvirDeNovo(); }
+    if (e === "uma_por_uma") p.modo = "seq";
+    const g = e === "sim" || e === "uma_por_uma" ? restantes[0] : gruposTarefas(p.f).find((x) => x.id === e);
+    if (!g) { fim(); return dizer("Essa categoria não tem tarefas pendentes, senhor."); }
+    if (g.id) T.mostrarLista(g.id);
+    await dizer(textoGrupo(g));
+    return maisCategorias(p.f, g, porVoz, p);
+  }
+
   async function executar(r, porVoz) {
     /* a IA disse que não sabe / não tem acesso, ou não respondeu nada: pesquisa na internet */
     if ((r.acao === "conversa" || !r.acao) && G.temChave() && (r.transcricao || r.pergunta || r._texto)) {
@@ -474,20 +547,28 @@
       }
       case "tarefa_listar": {
         const f = Object.assign({ status: "pendentes" }, r.filtro || {});
+        /* pedido geral de tarefas: cito as categorias e pergunto como ele quer ouvir */
+        if (f.status === "pendentes" && !f.lista && !String(f.termo || "").trim() && !f.atrasadas && !f.semPrazo) {
+          const gs = gruposTarefas(f);
+          if (gs.length >= 2) return perguntarCategorias(f, gs, porVoz);
+        }
         const l = T.filtrar(f);
         const qual = f.status === "feitas" ? "concluída" : "pendente";
         const lf = f.lista ? T.acharLista(f.lista) : null;
         if (f.lista && !lf) return dizer(`Não encontrei a lista ${f.lista}, senhor.`);
         if (lf) T.mostrarLista(lf.id);
         if (lf && lf.tipo === "compras" && f.status !== "feitas") {
-          if (!l.length) return dizer(`Nada para comprar na lista ${lf.nome}, senhor.`);
-          return dizer(`Na lista ${lf.nome} ${l.length === 1 ? "falta 1 item" : "faltam " + l.length + " itens"}:\n${l.map((t) => T.textoItem(t)).join(";\n")}.`);
+          if (!l.length) { await dizer(`Nada para comprar na lista ${lf.nome}, senhor.`); return maisCategorias(f, lf, porVoz); }
+          await dizer(`Na lista ${lf.nome} ${l.length === 1 ? "falta 1 item" : "faltam " + l.length + " itens"}:\n${l.map((t) => T.textoItem(t)).join(";\n")}.`);
+          return maisCategorias(f, lf, porVoz);
         }
-        const periodo = (f.de ? " " + fraseperiodo(f) : "") + (lf ? " na lista " + lf.nome : "");
-        if (!l.length) return dizer(f.status === "feitas" ? `Nenhuma tarefa concluída${periodo}, senhor.` : `Nenhuma tarefa pendente${periodo}, senhor.`);
+        const periodo = (f.de ? " " + fraseperiodo(f) : "") + (lf ? " em " + lf.nome : "");
+        if (!l.length) { await dizer(f.status === "feitas" ? `Nenhuma tarefa concluída${periodo}, senhor.` : `Nenhuma tarefa pendente${periodo}, senhor.`); return lf && f.status === "pendentes" ? maisCategorias(f, lf, porVoz) : undefined; }
         const itens = l.map((t) => `${t.importante ? "★ " : ""}${T.textoItem(t)}${t.prazo ? " (" + T.rotuloPrazo(t) + ")" : ""}`);
-        return dizer(`O senhor tem ${l.length === 1 ? "1 tarefa " + qual : l.length + " tarefas " + qual + "s"}${periodo}:\n${itens.join(";\n")}.`);
+        await dizer(`O senhor tem ${l.length === 1 ? "1 tarefa " + qual : l.length + " tarefas " + qual + "s"}${periodo}:\n${itens.join(";\n")}.`);
+        return lf && f.status === "pendentes" ? maisCategorias(f, lf, porVoz) : undefined;
       }
+      case "tarefa_categoria": return escolherCategoria(r, porVoz);
       case "resumo_dia": return dizer(resumoDia(r.dia || J.agora().data));
       case "clima": {
         try { return dizer(await J.clima.previsao(r.cidade, r.dia)); }
@@ -547,7 +628,8 @@
     let r = null;
     try {
       // atalhos instantâneos para respostas simples digitadas
-      if (ent.texto && pendente) { const l = J.cerebro.local(ent.texto, pendente); if (["confirmar", "recusar", "lembrete"].includes(l.acao)) r = l; }
+      if (ent.texto && pendente && pendente.tipo === "categorias") r = J.cerebro.categoria(ent.texto, pendente);
+      if (!r && ent.texto && pendente && pendente.tipo !== "categorias") { const l = J.cerebro.local(ent.texto, pendente); if (["confirmar", "recusar", "lembrete"].includes(l.acao)) r = l; }
       if (!r && ent.texto) r = J.cerebro.rapido(ent.texto); // resolve sem a IA quando dá
       if (!r && ent.texto && /^\s*(jarbas[,\s]*)?(a\s+)?paz\s+(de\s+deus|do\s+senhor)[\s,]*(jarbas)?[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(["Amém, senhor.", "Amém, senhor. Em que posso ajudá-lo?", "Amém, senhor. Às suas ordens."], "amem") };
       if (!r && ent.texto && /^\s*(oi|olá|ola|ei|ô)?[,\s]*jarbas[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(PRONTO, "pronto") };
@@ -577,6 +659,16 @@
       if (!tr || r.acao === "naoentendi") { minha.remove(); r.acao = "naoentendi"; }
       else { minha.textContent = tr; minha.classList.remove("carregando"); historico.push({ de: "eu", texto: tr, t: Date.now(), voz: true }); salvarHist(); }
     }
+    /* resposta falada à pergunta das categorias: entendo aqui mesmo pela transcrição */
+    if (porVoz && pendente && pendente.tipo === "categorias" && r.acao !== "naoentendi" && r.acao !== "tarefa_categoria") {
+      const c = J.cerebro.categoria(String(r.transcricao || ""), pendente);
+      if (c) r = Object.assign(c, { transcricao: r.transcricao });
+      else if (r.acao === "confirmar") r = { acao: "tarefa_categoria", escolha: "sim", transcricao: r.transcricao };
+      else if (r.acao === "recusar") r = { acao: "tarefa_categoria", escolha: "nao", transcricao: r.transcricao };
+    }
+    if (pendente && pendente.tipo === "categorias" && r.acao === "confirmar") r = { acao: "tarefa_categoria", escolha: "sim" };
+    if (pendente && pendente.tipo === "categorias" && r.acao === "recusar") r = { acao: "tarefa_categoria", escolha: "nao" };
+    if (pendente && pendente.tipo === "categorias" && !["tarefa_categoria", "naoentendi"].includes(r.acao)) descartarPendente();
     ocupado = false;
     if (r && ent.texto && !r._texto) r._texto = ent.texto;
     try { await executar(r, porVoz); if (r.tecnico) bolha("jarbas", r.tecnico, "tecnico"); } catch (e) { console.error(e); }
