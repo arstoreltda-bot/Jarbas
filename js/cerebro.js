@@ -30,6 +30,7 @@ LISTAS: as tarefas ficam em listas por assunto ("Geral" é a padrão; outras com
 - "lista_enviar": mandar/compartilhar a lista pelo WhatsApp. "id" = id da lista ("" = Geral).
 - "listas_ver": ele quer saber quais listas tem.
 Para "comprei tudo"/"já peguei o arroz" use "tarefa_concluir"; para "nova compra"/"desmarca tudo da lista" use "tarefa_concluir" com "desfazer": true e "filtro" {"status":"feitas","lista":"nome"}.
+RESUMO DO DIA: "tenho algum lembrete hoje?", "o que tenho pra hoje?", "como está meu dia amanhã?", "tenho algo marcado hoje?" = {"acao":"resumo_dia","dia":"AAAA-MM-DD"} (o app junta compromissos, avisos, tarefas e listas daquele dia).
 CLIMA: perguntas sobre tempo, clima, chuva, temperatura, previsão = {"acao":"clima","cidade":"" (vazio = onde ele está),"dia":"AAAA-MM-DD" (vazio = hoje)}.
 PESQUISA: perguntas que precisam de informação atual ou da internet (notícias, resultado de jogo, preço, cotação do dólar, horário de funcionamento, quem ganhou, o que aconteceu, endereço de um lugar) = {"acao":"pesquisar","pergunta":"a pergunta completa e clara"}. Perguntas de conhecimento geral que você sabe responder bem = "conversa" com a resposta. Nunca diga que não tem acesso à internet: use "pesquisar".
 VOZ: "usa a voz premium" / "liga a voz premium" = {"acao":"voz","modo":"premium"}; "volta a voz do iPhone" / "desliga a voz premium" = {"acao":"voz","modo":"iphone"}.
@@ -106,6 +107,11 @@ Responda SOMENTE com JSON neste formato:
       const cidade = cm && !/^(hoje|amanha|agora|semana|tempo)$/.test(cm[1]) ? cm[1] : "";
       return { acao: "clima", cidade, dia };
     }
+    /* "tenho algum lembrete hoje?", "o que tenho hoje?", "como está meu dia?" -> resumo completo do dia */
+    let md;
+    if ((md = t.match(/\b(lembretes?|avisos?|compromissos?|alguma coisa|algo|o que|tarefas?|agenda|como (esta|ta|vai ser) (o )?meu dia|meu dia)\b.*\b(hoje|amanha|depois de amanha)\b/)) && !/\b(marca|agenda (um|uma)|anota|cria|coloca|adiciona|apaga|desmarca|cancela|muda|me (lembra|avisa) (de|que|a cada))\b/.test(t) && t.split(" ").length <= 14)
+      return { acao: "resumo_dia", dia: /depois de amanha/.test(t) ? J.addDias(hoje, 2) : /amanha/.test(t) ? J.addDias(hoje, 1) : hoje };
+    if (/^(como (esta|ta|vai ser) (o )?meu dia|meu dia|resumo do dia)$/.test(t)) return { acao: "resumo_dia", dia: hoje };
     if (/^que horas? (sao|e)( agora)?$/.test(t)) return { acao: "conversa", resposta: `São ${J.fmtH(J.agora().hora)}, senhor.` };
     if (/^que dia (e|eh) hoje$|^hoje e que dia$/.test(t)) return { acao: "conversa", resposta: `Hoje é ${J.rotuloDiaLongo(hoje).toLowerCase()}, senhor.` };
     const periodo = (x) => /amanha/.test(x) ? [J.addDias(hoje, 1), J.addDias(hoje, 1)] : /semana/.test(x) ? [hoje, J.addDias(hoje, (7 - J.diaSemana(hoje)) % 7)] : /mes/.test(x) ? [hoje, J.dStr(new Date(Date.UTC(+hoje.slice(0, 4), +hoje.slice(5, 7), 0)))] : /hoje/.test(x) ? [hoje, hoje] : null;

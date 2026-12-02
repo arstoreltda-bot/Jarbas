@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.7.0";
+  const VERSAO = "1.7.1";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -215,6 +215,30 @@
     chat.append(k); rolar(); p.cartao = k; pendente = p;
     const nomes = alvos.length <= 4 ? ": " + alvos.map((t) => t.titulo).join(", ") : "";
     return dizer(alvos.length === 1 ? `Realmente deseja apagar a tarefa ${alvos[0].titulo}?` : `Realmente deseja apagar as ${alvos.length} tarefas${nomes}?`).then(() => porVoz && ouvirDeNovo());
+  }
+
+  /* tudo de um dia: compromissos, avisos que tocam nele, tarefas, listas e lembretes repetidos */
+  function resumoDia(dia) {
+    const hoje = J.agora().data, agora = Date.now();
+    const nomeDia = dia === hoje ? "hoje" : dia === J.addDias(hoje, 1) ? "amanhã" : J.diaFrase(dia);
+    const partes = [];
+    const comps = A.expandir(dia, dia);
+    if (comps.length) partes.push(`${comps.length === 1 ? "1 compromisso" : comps.length + " compromissos"}:\n${comps.map((c) => `${c.diaInteiro ? "o dia inteiro" : "às " + J.fmtH(c.inicio)}, ${c.titulo}`).join(";\n")}`);
+    /* avisos que tocam nesse dia (inclusive de compromissos de outros dias) */
+    const ini = J.instante(dia, "00:00"), fim = ini + 86400000;
+    const avisos = [];
+    A.expandir(dia, J.addDias(dia, 60)).forEach((c) => {
+      const base = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
+      J.listaLembretes(c.lembrete).forEach((m) => { const t = base - m * 60000; if (t >= ini && t < fim && (dia !== hoje || t >= agora - 60000) && c.data !== dia) avisos.push({ t, txt: `${c.titulo} (${J.diaFrase(c.data)}${c.diaInteiro ? "" : " às " + J.fmtH(c.inicio)})` }); });
+    });
+    if (avisos.length) partes.push(`${avisos.length === 1 ? "1 aviso" : avisos.length + " avisos"} de compromissos futuros:\n${avisos.sort((a, b) => a.t - b.t).map((x) => `às ${J.fmtH(new Date(x.t - 3 * 3600000).toISOString().slice(11, 16))}, ${x.txt}`).join(";\n")}`);
+    const tarefas = T.pendentes().filter((t) => t.prazo === dia || (dia === hoje && t.prazo && t.prazo < hoje));
+    if (tarefas.length) partes.push(`${tarefas.length === 1 ? "1 tarefa" : tarefas.length + " tarefas"}:\n${tarefas.map((t) => T.textoItem(t) + (t.prazo < hoje ? " (atrasada)" : t.hora ? " às " + J.fmtH(t.hora) : "")).join(";\n")}`);
+    const listas = T.listas().filter((l) => l.data === dia);
+    if (listas.length) partes.push(`${listas.length === 1 ? "a lista" : "as listas"} ${listas.map((l) => l.nome + (l.hora ? " às " + J.fmtH(l.hora) : "")).join(" e ")}`);
+    if (dia === hoje) { const ps = J.periodicos.lista(); if (ps.length) partes.push(`${ps.length === 1 ? "1 lembrete repetido" : ps.length + " lembretes repetidos"}: ${ps.map((p) => `${p.titulo}, ${J.periodicos.descrever(p)}`).join("; ")}`); }
+    if (!partes.length) return `Nada para ${nomeDia}, senhor: nenhum compromisso, aviso ou tarefa.`;
+    return `Para ${nomeDia}, o senhor tem ${partes.join(".\nE também ")}.`;
   }
 
   /* ---------- executar a decisão do cérebro ---------- */
@@ -430,6 +454,7 @@
         const itens = l.map((t) => `${t.importante ? "★ " : ""}${T.textoItem(t)}${t.prazo ? " (" + T.rotuloPrazo(t) + ")" : ""}`);
         return dizer(`O senhor tem ${l.length === 1 ? "1 tarefa " + qual : l.length + " tarefas " + qual + "s"}${periodo}:\n${itens.join(";\n")}.`);
       }
+      case "resumo_dia": return dizer(resumoDia(r.dia || J.agora().data));
       case "clima": {
         try { return dizer(await J.clima.previsao(r.cidade, r.dia)); }
         catch (e) {
