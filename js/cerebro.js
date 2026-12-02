@@ -47,7 +47,7 @@ Se CONTEXTO.pendente existir e ele pedir uma mudança no que está pendente (out
 Em "resposta", para agendar e remarcar, escreva uma frase curta de confirmação; o app mostra os detalhes.${J.financas && J.financas.ativo ? "\n" + J.financas.instrucoes() : ""}
 
 Responda SOMENTE com JSON neste formato:
-{"transcricao":"","acao":"","compromisso":{"titulo":"","data":"AAAA-MM-DD","inicio":"HH:MM","fim":"","diaInteiro":false,"local":"","calendario":"Pessoal","lembrete":null,"alarme":false,"repetir":"","ate":"","avisosDaqui":[],"avisosEm":[]},"soData":"","id":"","ids":[],"filtro":null,"tarefas":[],"tarefa":null,"lista":null,"contato":null,"periodico":null,"avisosACada":null,"cidade":"","dia":"","pergunta":"","desfazer":false,"minutos":null,"alarme":false,"avisosDaqui":[],"avisosEm":[],"resposta":""}`;
+{"transcricao":"","acao":"","compromisso":{"titulo":"","data":"AAAA-MM-DD","inicio":"HH:MM","fim":"","diaInteiro":false,"local":"","calendario":"Pessoal","lembrete":null,"alarme":false,"repetir":"","ate":"","avisosDaqui":[],"avisosEm":[]},"soData":"","id":"","ids":[],"filtro":null,"tarefas":[],"tarefa":null,"lista":null,"contato":null,"periodico":null,"avisosACada":null,"cidade":"","dia":"","pergunta":"","desfazer":false,"minutos":null,"alarme":false,"avisosDaqui":[],"avisosEm":[],"gastos":[],"conta":null,"resposta":""}`;
   }
 
   function contexto(pendente, historico) {
@@ -60,6 +60,7 @@ Responda SOMENTE com JSON neste formato:
       listas: J.tarefas ? J.tarefas.listasParaIA() : [],
       contatos: J.contatos ? J.contatos.paraIA() : [],
       periodicos: J.periodicos ? J.periodicos.paraIA() : [],
+      financas: J.financas && J.financas.ativo ? J.financas.paraIA() : undefined,
       pendente: p,
       conversa: historico.slice(-6).map((h) => (h.de === "eu" ? "Alison: " : "Jarbas: ") + h.texto),
     };
@@ -101,6 +102,8 @@ Responda SOMENTE com JSON neste formato:
     const hoje = J.agora().data;
     if (/^(liga|ativa|usa|coloca|muda para|troca para)( a)? voz premium$/.test(t) || /^voz premium$/.test(t)) return { acao: "voz", modo: "premium" };
     if (/^(volta|usa|coloca|muda|troca|desliga)( para| pra)?( a)? voz (do iphone|normal|padrao)$/.test(t) || /^desliga( a)? voz premium$/.test(t)) return { acao: "voz", modo: "iphone" };
+    const fin = J.financas && J.financas.ativo ? J.financas.rapido(texto, t) : null;
+    if (fin) return fin;
     if (/\b(clima|previsao do tempo|vai chover|esta chovendo|temperatura|como (esta|vai estar|ta) o tempo|faz frio|faz calor|guarda.chuva)\b/.test(t) && t.split(" ").length <= 12) {
       const dia = /depois de amanha/.test(t) ? J.addDias(hoje, 2) : /amanha/.test(t) ? J.addDias(hoje, 1) : "";
       const cm = t.match(/\b(?:em|no|na|de) ([a-z][a-z ]{2,30}?)(?: hoje| amanha| depois de amanha|$)/);

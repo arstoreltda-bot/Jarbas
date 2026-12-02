@@ -1,7 +1,7 @@
 /* Jarbas · service worker: abre o app mesmo sem internet e atualiza sozinho */
-const VERSAO = "jarbas-v36";
-const ARQUIVOS = ["./", "index.html", "styles.css?v=36", "manifest.webmanifest",
-  "js/util.js?v=36", "js/gemini.js?v=36", "js/voz.js?v=36", "js/agenda.js?v=36", "js/tarefas.js?v=36", "js/contatos.js?v=36", "js/lembretes.js?v=36", "js/clima.js?v=36", "js/avisos.js?v=36", "js/financas.js?v=36", "js/cerebro.js?v=36", "js/app.js?v=36",
+const VERSAO = "jarbas-v37";
+const ARQUIVOS = ["./", "index.html", "styles.css?v=37", "manifest.webmanifest",
+  "js/util.js?v=37", "js/gemini.js?v=37", "js/voz.js?v=37", "js/agenda.js?v=37", "js/tarefas.js?v=37", "js/contatos.js?v=37", "js/lembretes.js?v=37", "js/clima.js?v=37", "js/avisos.js?v=37", "js/financas.js?v=37", "js/cerebro.js?v=37", "js/app.js?v=37",
   "icons/icon-192.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSAO).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

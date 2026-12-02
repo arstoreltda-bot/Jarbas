@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.7.2";
+  const VERSAO = "1.8.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -285,6 +285,7 @@
       if (!rr.trim() || /n[aã]o (tenho|consigo|posso) (acesso|acessar|ver|consultar|pesquisar|saber)|tempo real|n[aã]o sei (dizer|informar)|n[aã]o tenho (essa|essas|informa)|como (uma )?ia/i.test(rr)) r = { acao: "pesquisar", pergunta: r.pergunta || r.transcricao || r._texto };
     }
     const resp = (r.resposta || "").trim();
+    if (J.financas && J.financas.trata(r.acao)) return J.financas.executar(r, { dizer, porVoz, ouvirDeNovo });
     switch (r.acao) {
       case "agendar":
       case "remarcar": {
@@ -651,12 +652,13 @@
   let telaAtual = "conversa";
   function mostrar(qual) {
     telaAtual = qual;
-    ["conversa", "agenda", "tarefas", "ajustes"].forEach((t) => { $("tela-" + t).hidden = t !== qual; });
+    ["conversa", "agenda", "tarefas", "financas", "ajustes"].forEach((t) => { $("tela-" + t).hidden = t !== qual; });
     document.querySelectorAll("#abas button").forEach((b) => b.toggleAttribute("aria-current", b.dataset.tela === qual) || b.dataset.tela === qual && b.setAttribute("aria-current", "page"));
     $("compositor").hidden = qual !== "conversa";
     if (qual === "agenda") { A.render(); $("tela-agenda").scrollTop = 0; }
     if (qual === "ajustes") renderAjustes();
     if (qual === "tarefas") { T.render(); $("tela-tarefas").scrollTop = 0; }
+    if (qual === "financas") { J.financas.verMes(J.financas.mesAtual()); J.financas.render(); $("tela-financas").scrollTop = 0; }
     if (qual === "conversa") rolar();
   }
   J.ui.mostrar = mostrar;
@@ -666,6 +668,7 @@
   J.contatos.onMudou = () => { if (telaAtual === "ajustes") renderAjustes(); };
   T.renovar(); setInterval(() => T.renovar(), 10 * 60000);
   J.periodicos.limpar(); J.periodicos.onMudou = () => { if (telaAtual === "tarefas") T.render(); J.avisos.sincronizar(); };
+  J.financas.onMudou = () => { if (telaAtual === "financas") J.financas.render(); };
   T.onMudou = () => { contadorT(); if (telaAtual === "tarefas") T.render(); J.avisos.sincronizar(); };
   A.onMudou = () => { contador(); if (telaAtual === "agenda") A.render(); J.avisos.sincronizar(); if (telaAtual === "ajustes") renderAjustes(); };
 
