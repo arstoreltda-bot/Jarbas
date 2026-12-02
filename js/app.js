@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.7.1";
+  const VERSAO = "1.7.2";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -217,6 +217,42 @@
     return dizer(alvos.length === 1 ? `Realmente deseja apagar a tarefa ${alvos[0].titulo}?` : `Realmente deseja apagar as ${alvos.length} tarefas${nomes}?`).then(() => porVoz && ouvirDeNovo());
   }
 
+  /* só os LEMBRETES (avisos que vão tocar) de um dia: avisos de compromissos, de tarefas com hora e os repetidos */
+  function avisosEntre(ini, fim) {
+    const out = [];
+    const dIni = new Date(ini - 3 * 3600000).toISOString().slice(0, 10);
+    A.expandir(J.addDias(dIni, -1), J.addDias(dIni, 60)).forEach((c) => {
+      const base = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
+      J.listaLembretes(c.lembrete).forEach((m) => {
+        const t = base - m * 60000; if (t < ini || t >= fim) return;
+        const diaT = new Date(t - 3 * 3600000).toISOString().slice(0, 10);
+        const quando = c.diaInteiro ? (c.data === diaT ? "" : J.diaFrase(c.data)) : m === 0 ? "" : c.data === diaT ? "às " + J.fmtH(c.inicio) : J.diaFrase(c.data) + " às " + J.fmtH(c.inicio);
+        out.push({ t, txt: c.titulo + (quando ? ` (compromisso ${quando})` : "") });
+      });
+    });
+    T.comoCompromissos().filter((c) => !c.semHora).forEach((c) => {
+      const base = J.instante(c.data, c.inicio);
+      J.listaLembretes(c.lembrete).forEach((m) => { const t = base - m * 60000; if (t >= ini && t < fim) out.push({ t, txt: (c.ehLista ? "lista " : "") + c.titulo }); });
+    });
+    return out.sort((a, b) => a.t - b.t);
+  }
+  const hDe = (t) => J.fmtH(new Date(t - 3 * 3600000).toISOString().slice(11, 16));
+  function lembretesDia(dia) {
+    const hoje = J.agora().data, agora = Date.now();
+    const nomeDia = dia === hoje ? "hoje" : dia === J.addDias(hoje, 1) ? "amanhã" : J.diaFrase(dia);
+    const ini = Math.max(J.instante(dia, "00:00"), dia === hoje ? agora - 60000 : 0), fim = J.instante(dia, "00:00") + 86400000;
+    const l = avisosEntre(ini, fim);
+    const ps = J.periodicos.lista().filter((p) => p.fim >= ini && p.inicio < fim);
+    const partes = [];
+    if (l.length) partes.push(l.map((x) => `às ${hDe(x.t)}, ${x.txt}`).join(";\n"));
+    ps.forEach((p) => { const prox = J.periodicos.vezes(p).find((t) => t >= ini); partes.push(`${p.titulo}, ${J.periodicos.descrever(p)}${prox ? " (o próximo às " + hDe(prox) + ")" : ""}`); });
+    const n = l.length + ps.length;
+    if (n) return `${nomeDia.charAt(0).toUpperCase() + nomeDia.slice(1)} o senhor ${dia === hoje ? "ainda " : ""}tem ${n === 1 ? "1 lembrete" : n + " lembretes"}:\n${partes.join(";\n")}.`;
+    /* nada: diz qual é o próximo */
+    const prox = avisosEntre(fim, fim + 30 * 86400000)[0];
+    return `O senhor não tem ${dia === hoje ? "mais " : ""}lembretes para ${nomeDia}.${prox ? ` O próximo é ${J.diaFrase(new Date(prox.t - 3 * 3600000).toISOString().slice(0, 10))} às ${hDe(prox.t)}: ${prox.txt}.` : ""}`;
+  }
+
   /* tudo de um dia: compromissos, avisos que tocam nele, tarefas, listas e lembretes repetidos */
   function resumoDia(dia) {
     const hoje = J.agora().data, agora = Date.now();
@@ -409,10 +445,7 @@
         alvos.forEach((p) => P.parar(p.id));
         return dizer(alvos.length === 1 ? `Pronto, senhor. Parei o lembrete de ${alvos[0].titulo.charAt(0).toLowerCase() + alvos[0].titulo.slice(1)}.` : `Pronto, senhor. Parei ${alvos.length} lembretes.`);
       }
-      case "lembretes_ver": {
-        const l = J.periodicos.lista();
-        return dizer(l.length ? `Lembretes repetidos ativos:\n${l.map((p) => `${p.titulo}: ${J.periodicos.descrever(p)}`).join(";\n")}.` : "Não há lembretes repetidos ativos, senhor.");
-      }
+      case "lembretes_ver": return dizer(lembretesDia(r.dia || J.agora().data));
       case "contatos_ver": {
         const l = J.contatos.lista();
         return dizer(l.length ? `O senhor tem ${l.length} contato${l.length > 1 ? "s" : ""}:\n${l.map((c) => `${c.nome}: ${J.contatos.formatar(c.numero)}`).join(";\n")}.` : "Ainda não há contatos no Jarbas, senhor. Diga, por exemplo: \"salva o contato do João, 11 98765-4321\".");

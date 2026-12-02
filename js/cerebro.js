@@ -30,11 +30,11 @@ LISTAS: as tarefas ficam em listas por assunto ("Geral" é a padrão; outras com
 - "lista_enviar": mandar/compartilhar a lista pelo WhatsApp. "id" = id da lista ("" = Geral).
 - "listas_ver": ele quer saber quais listas tem.
 Para "comprei tudo"/"já peguei o arroz" use "tarefa_concluir"; para "nova compra"/"desmarca tudo da lista" use "tarefa_concluir" com "desfazer": true e "filtro" {"status":"feitas","lista":"nome"}.
-RESUMO DO DIA: "tenho algum lembrete hoje?", "o que tenho pra hoje?", "como está meu dia amanhã?", "tenho algo marcado hoje?" = {"acao":"resumo_dia","dia":"AAAA-MM-DD"} (o app junta compromissos, avisos, tarefas e listas daquele dia).
+RESUMO DO DIA: "o que tenho pra hoje?", "como está meu dia amanhã?" = {"acao":"resumo_dia","dia":"AAAA-MM-DD"} (tudo do dia). Se ele perguntar só por LEMBRETES/AVISOS ("tenho algum lembrete hoje?", "quais lembretes estão ativados?") use {"acao":"lembretes_ver","dia":"AAAA-MM-DD"} (só os avisos que vão tocar, sem tarefas nem compromissos). Se perguntar por AGENDAMENTO/algo MARCADO/compromisso, use "listar". Tarefas só com "tarefa_listar".
 CLIMA: perguntas sobre tempo, clima, chuva, temperatura, previsão = {"acao":"clima","cidade":"" (vazio = onde ele está),"dia":"AAAA-MM-DD" (vazio = hoje)}.
 PESQUISA: perguntas que precisam de informação atual ou da internet (notícias, resultado de jogo, preço, cotação do dólar, horário de funcionamento, quem ganhou, o que aconteceu, endereço de um lugar) = {"acao":"pesquisar","pergunta":"a pergunta completa e clara"}. Perguntas de conhecimento geral que você sabe responder bem = "conversa" com a resposta. Nunca diga que não tem acesso à internet: use "pesquisar".
 VOZ: "usa a voz premium" / "liga a voz premium" = {"acao":"voz","modo":"premium"}; "volta a voz do iPhone" / "desliga a voz premium" = {"acao":"voz","modo":"iphone"}.
-LEMBRETES QUE SE REPETEM "A CADA X": quando ele pedir para ser lembrado/avisado/notificado "a cada X minutos/horas" ("me lembra de beber água a cada 1 hora", "me avisa a cada 30 minutos até as 18h", "me notifica de hora em hora hoje"), use "lembrete_periodico" com "periodico" = {"titulo":"Beber água","acada":minutos,"inicio":"AAAA-MM-DDTHH:MM" ou "" (vazio = começa daqui a um intervalo),"fim":"AAAA-MM-DDTHH:MM" ou "" (vazio = até as 22h de hoje)}. É para HOJE (CONTEXTO.agora.data) a menos que ele diga outro dia. NUNCA pergunte "quanto tempo antes" nesse caso e não crie compromisso. IMPORTANTE: vários avisos em dias/horários diferentes ("me avisa segunda às 7h, sábado às 10h e domingo às 10h e às 16h") são avisos ÚNICOS, um em cada horário: coloque cada um em "avisosEm" e NUNCA use "avisosACada" nem intervalo. Só use "avisosACada" se ele disser literalmente "a cada" / "de hora em hora". Se for "a cada X" até um compromisso ("reunião às 18h, me avisa a cada 1 hora até lá"), use "agendar" com "avisosACada": minutos dentro de "compromisso". "lembrete_parar": parar um lembrete repetido ("para de me lembrar da água"); "ids" de CONTEXTO.periodicos. "lembretes_ver": quais lembretes repetidos estão ativos.
+LEMBRETES QUE SE REPETEM "A CADA X": quando ele pedir para ser lembrado/avisado/notificado "a cada X minutos/horas" ("me lembra de beber água a cada 1 hora", "me avisa a cada 30 minutos até as 18h", "me notifica de hora em hora hoje"), use "lembrete_periodico" com "periodico" = {"titulo":"Beber água","acada":minutos,"inicio":"AAAA-MM-DDTHH:MM" ou "" (vazio = começa daqui a um intervalo),"fim":"AAAA-MM-DDTHH:MM" ou "" (vazio = até as 22h de hoje)}. É para HOJE (CONTEXTO.agora.data) a menos que ele diga outro dia. NUNCA pergunte "quanto tempo antes" nesse caso e não crie compromisso. IMPORTANTE: vários avisos em dias/horários diferentes ("me avisa segunda às 7h, sábado às 10h e domingo às 10h e às 16h") são avisos ÚNICOS, um em cada horário: coloque cada um em "avisosEm" e NUNCA use "avisosACada" nem intervalo. Só use "avisosACada" se ele disser literalmente "a cada" / "de hora em hora". Se for "a cada X" até um compromisso ("reunião às 18h, me avisa a cada 1 hora até lá"), use "agendar" com "avisosACada": minutos dentro de "compromisso". "lembrete_parar": parar um lembrete repetido ("para de me lembrar da água"); "ids" de CONTEXTO.periodicos. "lembretes_ver": quais lembretes estão ativados (com "dia").
 CONTATOS E LIGAÇÕES (contatos guardados no Jarbas, em CONTEXTO.contatos):
 - "contato_salvar": cadastrar ou atualizar um contato. "contato" = {"nome":"","numero":"só dígitos, com DDD se ele disser"}. Se ele disser só o nome sem número, use "perguntar" pedindo o número.
 - "contato_apagar": "id" do contato. O app confirma.
@@ -107,11 +107,23 @@ Responda SOMENTE com JSON neste formato:
       const cidade = cm && !/^(hoje|amanha|agora|semana|tempo)$/.test(cm[1]) ? cm[1] : "";
       return { acao: "clima", cidade, dia };
     }
-    /* "tenho algum lembrete hoje?", "o que tenho hoje?", "como está meu dia?" -> resumo completo do dia */
-    let md;
-    if ((md = t.match(/\b(lembretes?|avisos?|compromissos?|alguma coisa|algo|o que|tarefas?|agenda|como (esta|ta|vai ser) (o )?meu dia|meu dia)\b.*\b(hoje|amanha|depois de amanha)\b/)) && !/\b(marca|agenda (um|uma)|anota|cria|coloca|adiciona|apaga|desmarca|cancela|muda|me (lembra|avisa) (de|que|a cada))\b/.test(t) && t.split(" ").length <= 14)
-      return { acao: "resumo_dia", dia: /depois de amanha/.test(t) ? J.addDias(hoje, 2) : /amanha/.test(t) ? J.addDias(hoje, 1) : hoje };
-    if (/^(como (esta|ta|vai ser) (o )?meu dia|meu dia|resumo do dia)$/.test(t)) return { acao: "resumo_dia", dia: hoje };
+    /* consultas do dia, cada uma no que ele perguntou:
+       "lembrete/aviso" -> só os lembretes que vão tocar; "agendamento/marcado/compromisso" -> agenda;
+       "tarefa" -> tarefas; "o que tenho / meu dia" -> tudo */
+    const criando = /\b(marca|marque|agenda (um|uma|pra|para)|anota|cria|coloca|adiciona|apaga|desmarca|cancela|muda|troca|para de|parar|me (lembra|lembre|avisa|avise|notifica))\b/.test(t);
+    const diaDe = (x) => (/depois de amanha/.test(x) ? J.addDias(hoje, 2) : /amanha/.test(x) ? J.addDias(hoje, 1) : hoje);
+    const pergunta = /^(tenho|tem|ha|existe|quais|qual|quantos|quantas|algum|alguma|meus|minha|minhas|me (diz|fala|mostra)|o que|e (os|as)|como|lista|mostra)\b|\?$/.test(t) || /\b(tenho|tem|ha)\b/.test(t);
+    if (!criando && pergunta && t.split(" ").length <= 14) {
+      if (/\b(lembretes?|avisos?|alarmes?|notificac(ao|oes))\b/.test(t)) return { acao: "lembretes_ver", dia: diaDe(t) };
+      if (/\b(agendamentos?|agendado|compromissos?|marcad[oa]s?|agenda|reunia|reunioes|consultas?)\b/.test(t)) {
+        if (/\b(hoje|amanha|depois de amanha)\b/.test(t)) { const d = diaDe(t); return { acao: "listar", filtro: { de: d, ate: d } }; }
+        if (/semana/.test(t)) return { acao: "listar", filtro: { de: hoje, ate: J.addDias(hoje, (7 - J.diaSemana(hoje)) % 7) } };
+        if (!/\b(mes|dia \d|segunda|terca|quarta|quinta|sexta|sabado|domingo|\d+ de)\b/.test(t)) return { acao: "listar", filtro: { de: hoje, ate: J.addDias(hoje, 7) } };
+      }
+      if (/\btarefas?\b/.test(t) && /\b(hoje|amanha|depois de amanha)\b/.test(t)) { const d = diaDe(t); return { acao: "tarefa_listar", filtro: { status: "pendentes", de: d, ate: d } }; }
+      if (/\b(alguma coisa|algo|o que)\b.*\b(hoje|amanha|depois de amanha)\b/.test(t) && !/\b(fazer|comprar)\b/.test(t)) return { acao: "resumo_dia", dia: diaDe(t) };
+    }
+    if (/^(como (esta|ta|vai ser) (o )?meu dia( hoje| amanha| depois de amanha)?|meu dia|resumo do dia)$/.test(t)) return { acao: "resumo_dia", dia: diaDe(t) };
     if (/^que horas? (sao|e)( agora)?$/.test(t)) return { acao: "conversa", resposta: `São ${J.fmtH(J.agora().hora)}, senhor.` };
     if (/^que dia (e|eh) hoje$|^hoje e que dia$/.test(t)) return { acao: "conversa", resposta: `Hoje é ${J.rotuloDiaLongo(hoje).toLowerCase()}, senhor.` };
     const periodo = (x) => /amanha/.test(x) ? [J.addDias(hoje, 1), J.addDias(hoje, 1)] : /semana/.test(x) ? [hoje, J.addDias(hoje, (7 - J.diaSemana(hoje)) % 7)] : /mes/.test(x) ? [hoje, J.dStr(new Date(Date.UTC(+hoje.slice(0, 4), +hoje.slice(5, 7), 0)))] : /hoje/.test(x) ? [hoje, hoje] : null;
@@ -123,7 +135,6 @@ Responda SOMENTE com JSON neste formato:
     if (/^o que (eu )?tenho (pra|para) fazer hoje$|^(quais|minhas) tarefas de hoje$/.test(t)) return { acao: "tarefa_listar", filtro: { status: "pendentes", de: hoje, ate: hoje } };
     if (/^quais (sao )?(as )?(minhas )?listas$/.test(t)) return { acao: "listas_ver" };
     if (/^quais (sao )?(os )?(meus )?contatos$/.test(t)) return { acao: "contatos_ver" };
-    if (/^quais (sao )?(os )?lembretes( ativos)?$/.test(t)) return { acao: "lembretes_ver" };
     return null;
   };
 
