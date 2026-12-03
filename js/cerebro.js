@@ -9,7 +9,7 @@
 Você recebe um CONTEXTO em JSON e a MENSAGEM do Alison, em texto ou em áudio anexo. Se vier áudio, transcreva fielmente o que ele disse em "transcricao". Se o áudio estiver vazio, só com ruído ou incompreensível, use a ação "naoentendi".
 
 Ações possíveis (campo "acao"):
-- "agendar": marcar um compromisso novo. Preencha "compromisso". Converta datas relativas (hoje, amanhã, depois de amanhã, sexta, dia 5, semana que vem, mês que vem) para a data exata AAAA-MM-DD a partir de CONTEXTO.agora. Um dia da semana sem mais detalhes é a próxima ocorrência (hoje, se o horário ainda não passou). Horas em HH:MM 24h ("3 da tarde" = 15:00; "meio-dia" = 12:00; "9 da noite" = 21:00). Sem fim informado, deixe "fim" vazio. "Dia todo" = diaInteiro true. calendario = "Trabalho" para trabalho ou a loja dele, senão "Pessoal". Título curto, com inicial maiúscula, sem data e hora. "lembrete" = LISTA com os minutos de antecedência de cada aviso, em relação ao início do compromisso (ele pode pedir vários: "2 dias antes e 1 hora antes" = [2880, 60]). Use decimais para segundos (30 segundos = 0.5; 1 dia = 1440). Avisos com dia e hora definidos ("um dia antes às 20h", "2 dias antes às 9h45", "no dia, às 7h", "sexta às 18h") NÃO entram em "lembrete": calcule a data e a hora do aviso e coloque em "avisosEm" como "AAAA-MM-DDTHH:MM" (ex.: reunião em 2026-11-29 e "2 dias antes às 9h45" = "2026-11-27T09:45"). IMPORTANTE: avisos pedidos em relação a AGORA ("me avisa daqui a 30 segundos", "daqui a 20 minutos e 15 segundos", "me notifica agora, hoje, daqui a 2 horas") NÃO entram em "lembrete": coloque o tempo a partir de agora, em SEGUNDOS, na lista "avisosDaqui" (ex.: [30], [1215]). Avisos num horário exato ("me avisa hoje às 22h50", "amanhã às 8h", "2 dias antes às 9h45") vão em "avisosEm" como "AAAA-MM-DDTHH:MM". Ele pode combinar vários tipos no mesmo pedido; preencha todos os campos que se aplicarem. Se ele pedir que o aviso toque como ALARME ("com alarme", "toca o alarme", "me acorda", "tipo despertador"), coloque "alarme": true no compromisso; senão false (ao remarcar, deixe null para manter). O app calcula o resto. [0] em "lembrete" = na hora do compromisso. -1 = ele não quer aviso. Se ele NÃO falou nada sobre aviso ou lembrete, use null. REPETIÇÃO: se ele disser "toda terça", "todo dia", "toda semana", "de 15 em 15 dias", "todo mês", "todo dia 10", preencha "repetir" ("diario"|"semanal"|"quinzenal"|"mensal") e "data" = a PRIMEIRA ocorrência (a próxima a partir de hoje). Por padrão NÃO tem fim: "ate" vazio (para sempre, até ele cancelar). Só preencha "ate" (AAAA-MM-DD) se ele disser até quando. Avisos com dia e hora ("um dia antes às 16h") vão em "avisosEm" calculados para a primeira ocorrência; o app repete o mesmo aviso em todas. Se faltar o dia ou a hora (e não for dia inteiro), use "perguntar".
+- "agendar": marcar um compromisso novo. Preencha "compromisso". Converta datas relativas (hoje, amanhã, depois de amanhã, sexta, dia 5, semana que vem, mês que vem) para a data exata AAAA-MM-DD a partir de CONTEXTO.agora. Um dia da semana sem mais detalhes é a próxima ocorrência (hoje, se o horário ainda não passou). Horas em HH:MM 24h ("3 da tarde" = 15:00; "meio-dia" = 12:00; "9 da noite" = 21:00). Sem fim informado, deixe "fim" vazio. "Dia todo" = diaInteiro true. calendario = "Trabalho" para trabalho ou a loja dele, senão "Pessoal". Título curto, com inicial maiúscula, sem data e hora. "lembrete" = LISTA com os minutos de antecedência de cada aviso, em relação ao início do compromisso (ele pode pedir vários: "2 dias antes e 1 hora antes" = [2880, 60]). Use decimais para segundos (30 segundos = 0.5; 1 dia = 1440). REGRA DE OURO DOS AVISOS: crie EXATAMENTE os avisos que ele disser, nem um a mais: nunca some, nunca invente antecedências padrão, nunca repita nem crie avisos intermediários. Ex.: fisioterapia em 2026-12-09 às 17:00 com "avisos no dia anterior às 7h, no mesmo dia às 7h e às 14h" = "lembrete": null e "avisosEm": ["2026-12-08T07:00","2026-12-09T07:00","2026-12-09T14:00"] (só esses 3). Avisos com dia e hora definidos ("um dia antes às 20h", "2 dias antes às 9h45", "no dia, às 7h", "sexta às 18h") NÃO entram em "lembrete": calcule a data e a hora do aviso e coloque em "avisosEm" como "AAAA-MM-DDTHH:MM" (ex.: reunião em 2026-11-29 e "2 dias antes às 9h45" = "2026-11-27T09:45"). IMPORTANTE: avisos pedidos em relação a AGORA ("me avisa daqui a 30 segundos", "daqui a 20 minutos e 15 segundos", "me notifica agora, hoje, daqui a 2 horas") NÃO entram em "lembrete": coloque o tempo a partir de agora, em SEGUNDOS, na lista "avisosDaqui" (ex.: [30], [1215]). Avisos num horário exato ("me avisa hoje às 22h50", "amanhã às 8h", "2 dias antes às 9h45") vão em "avisosEm" como "AAAA-MM-DDTHH:MM". Ele pode combinar vários tipos no mesmo pedido; preencha todos os campos que se aplicarem. Se ele pedir que o aviso toque como ALARME ("com alarme", "toca o alarme", "me acorda", "tipo despertador"), coloque "alarme": true no compromisso; senão false (ao remarcar, deixe null para manter). O app calcula o resto. [0] em "lembrete" = na hora do compromisso. -1 = ele não quer aviso. Se ele NÃO falou nada sobre aviso ou lembrete, use null. REPETIÇÃO: se ele disser "toda terça", "todo dia", "toda semana", "de 15 em 15 dias", "todo mês", "todo dia 10", preencha "repetir" ("diario"|"semanal"|"quinzenal"|"mensal") e "data" = a PRIMEIRA ocorrência (a próxima a partir de hoje). Por padrão NÃO tem fim: "ate" vazio (para sempre, até ele cancelar). Só preencha "ate" (AAAA-MM-DD) se ele disser até quando. Avisos com dia e hora ("um dia antes às 16h") vão em "avisosEm" calculados para a primeira ocorrência; o app repete o mesmo aviso em todas. Se faltar o dia ou a hora (e não for dia inteiro), use "perguntar".
 - "remarcar": alterar um compromisso existente. "id" = id de CONTEXTO.compromissos; "compromisso" = TODOS os campos já com a alteração aplicada.
 - "cancelar": desmarcar (apagar, excluir, tirar, remover, cancelar) compromissos. (a) Se ele disser TODAS / TODOS / TUDO de um dia ou período ("desmarca todas as reuniões de amanhã", "apaga tudo de sexta", "exclui todos os compromissos da semana"), NÃO escolha ids: preencha "filtro" com {"de":"AAAA-MM-DD","ate":"AAAA-MM-DD","termo":""}; o app pega todos sozinho. Para ele, "reuniões", "compromissos", "eventos", "agenda" e "tudo" significam TODOS os compromissos do período (termo vazio). Só use "termo" quando ele restringir por um nome específico ("todas as aulas de inglês" = termo "inglês"). Compromisso que se repete (tem "repetir" em CONTEXTO.compromissos): se ele cancelar só um dia ("nessa terça não vai ter aula", "cancela a aula do dia 9"), use "ids" com o id e "soData" = a data desse dia; se ele cancelar de vez ("cancela a aulinha de música", "não tem mais aula"), só "ids", sem "soData". (b) Se ele citar compromissos específicos ("desmarca o dentista e o almoço"), coloque os ids deles em "ids". (c) Se ele pedir no singular ("desmarca a reunião de amanhã") e houver mais de um compromisso que se encaixe, use "perguntar": em "resposta", pergunte qual e liste os candidatos com horário ("Qual delas, senhor? Às 9h, Reunião com João; às 14h, Reunião da loja."). Na resposta seguinte, ele diz quais (um, vários ou todas). Se não houver nenhum, use "conversa" e diga isso.
 - "listar": ele quer ver o que tem marcado. Preencha "filtro" com o período {"de":"AAAA-MM-DD","ate":"AAAA-MM-DD","termo":""} (um dia só: de = ate; "semana" = hoje até domingo; sem período = de hoje até 7 dias). O app monta a lista completa; deixe "resposta" vazia.
@@ -96,6 +96,116 @@ Responda SOMENTE com JSON neste formato:
     if (achou && /horas? e meia/.test(t)) total += 30;
     if (!achou && /vespera|dia anterior|\bum dia\b/.test(t)) return 1440;
     return achou ? Math.round(total * 100) / 100 : null;
+  };
+
+  /* ---------- avisos pedidos com dia e hora, lidos do próprio texto ----------
+     "no dia anterior às 7h, no mesmo dia às 7h e às 14h" -> exatamente esses 3 avisos.
+     Devolve a lista de minutos antes do início (só o que ele falou, nada a mais),
+     -1 se ele não quer aviso, ou null quando não falou de aviso (ou falou de um jeito
+     que só a IA entende: "daqui a", "a cada", dia da semana). */
+  const NUM = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, meia: 0.5 };
+  const NUMRE = "\\d+(?:[.,]\\d+)?|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|meia";
+  const PALAVRA_AVISO = /\b(lembretes?|avisos?|avisa[r]?|avise|lembra[r]?|lembre|notifica[r]?|notifique|notificac(ao|oes)|alarmes?|desperta[r]?|alerta[s]?)\b/;
+  C.avisosPedidos = function (texto, c, soAvisos) { const d = C.avisosDetalhe(texto, c, soAvisos); return d && d !== -1 ? d.mins : d; };
+  /* os mesmos avisos recalculados para um compromisso que mudou de dia ou hora (mantém "véspera às 7h") */
+  C.recalcularAvisos = function (itens, c) {
+    if (!Array.isArray(itens) || !itens.length || !c || !c.data) return null;
+    const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
+    const mins = itens.map((i) => (i.min != null ? i.min : (inicio - J.instante(J.addDias(c.data, -i.off), i.h)) / 60000)).filter((x) => x >= 0).map((x) => Math.round(x * 1000) / 1000);
+    return mins.length ? [...new Set(mins)].sort((a, b) => b - a) : null;
+  };
+  C.avisosDetalhe = function (texto, c, soAvisos) {
+    if (!texto || !c || !/^\d{4}-\d{2}-\d{2}$/.test(c.data || "") || (!c.diaInteiro && !/^\d{2}:\d{2}$/.test(c.inicio || ""))) return null;
+    let t = " " + J.semAcento(texto).replace(/[,;!?]|\.(?!\d)/g, " ").replace(/-/g, " ").replace(/\s+/g, " ") + " ";
+    t = t.replace(/\bmeio dia\b/g, " 12h ").replace(/\bmeia noite\b/g, " 0h ");
+    const num = (x) => (x in NUM ? NUM[x] : Number(String(x).replace(",", ".")));
+    const re = new RegExp([
+      "(?<sem>sem (?:nenhum )?(?:lembretes?|avisos?)|nao (?:precisa|quero)(?: de)?(?: nenhum)? (?:lembretes?|avisos?)|nenhum (?:lembrete|aviso))",
+      "(?<rel>(?:" + NUMRE + ")\\s*(?:segundos?|minutos?|min|horas?|h|dias?|semanas?)(?: e meia)?)\\s+antes\\b",
+      "(?<nahora>\\bna hora\\b(?! do| da| de)|\\bno horario\\b(?! do| da| de)|\\bna hora (?:do|da) (?:compromisso|consulta|evento|reuniao|fisioterapia|agendamento))",
+      "(?<ant>\\bdia anterior\\b|\\bvespera\\b)",
+      "(?<mesmo>\\b(?:no )?(?:mesmo|proprio) dia\\b|\\bno dia (?:do|da) (?:compromisso|consulta|evento|reuniao|fisioterapia|agendamento)\\b|\\bno dia\\b(?! \\d)(?! anterior)(?! (?:do|da|de) )|\\bno dia de\\b(?! \\d))",
+      "(?<data>\\b(?<dd1>\\d{1,2})\\/(?<mm1>\\d{1,2})(?:\\/(?<yy1>\\d{2,4}))?\\b|\\bdia (?<dd2>\\d{1,2})\\b)",
+      "(?<abs>\\bdepois de amanha\\b|\\bamanha\\b|\\bhoje\\b)",
+      "(?<ruim>\\bdaqui\\b|\\ba cada\\b|\\bde hora em hora\\b|\\b(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)\\b)",
+      "(?<hora>\\b(?<h1>\\d{1,2})(?:h(?<m1>\\d{2})?|:(?<m2>\\d{2}))(?:\\s*(?:horas?|hs))?(?: (?:da|de) (?<p1>manha|tarde|noite|madrugada))?\\b|\\b(?:as|a|ao|e|para|pras?|umas?)\\s+(?<h2>\\d{1,2})(?![h:\\/\\d])(?!\\s*(?:dias?|semanas?|minutos?|min\\b|segundos?|(?:horas? )?antes|horas? e meia antes))(?:\\s*(?:horas?|hs)\\b)?(?: (?:da|de) (?<p2>manha|tarde|noite|madrugada))?|\\b(?<h3>\\d{1,2})\\s*(?:horas? )?(?:da|de) (?<p3>manha|tarde|noite|madrugada)\\b)",
+    ].join("|"), "g");
+    const toks = [];
+    let m;
+    while ((m = re.exec(t))) {
+      const g = m.groups;
+      if (g.sem) toks.push({ k: "sem", i: m.index });
+      else if (g.rel) {
+        const r = g.rel.match(new RegExp("(" + NUMRE + ")\\s*(segundos?|minutos?|min|horas?|h|dias?|semanas?)( e meia)?"));
+        const n = num(r[1]), u = r[2];
+        if (isNaN(n)) continue;
+        let min = u.startsWith("seg") ? n / 60 : u.startsWith("m") ? n : u.startsWith("h") ? n * 60 : u.startsWith("d") ? n * 1440 : n * 10080;
+        if (r[3]) min += u.startsWith("h") ? 30 : 0;
+        toks.push(u.startsWith("d") && Number.isInteger(n) ? { k: "dia", off: n, sozinho: n * 1440, i: m.index } : { k: "rel", min, i: m.index });
+      }
+      else if (g.nahora) toks.push({ k: "rel", min: 0, i: m.index });
+      else if (g.ant) toks.push({ k: "dia", off: 1, sozinho: 1440, i: m.index });
+      else if (g.mesmo) toks.push({ k: "dia", off: 0, sozinho: null, i: m.index });
+      else if (g.data) {
+        let d;
+        const dd = g.dd1 || g.dd2, mm = g.mm1, yy = g.yy1;
+        if (mm) { const y = yy ? (yy.length === 2 ? "20" + yy : yy) : c.data.slice(0, 4); d = `${y}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`; if (!yy && d > c.data && d.slice(5) > c.data.slice(5)) d = `${Number(y) - 1}${d.slice(4)}`; }
+        else { d = c.data.slice(0, 8) + dd.padStart(2, "0"); if (d > c.data) { const x = J.dObj(c.data.slice(0, 7) + "-01"); x.setUTCMonth(x.getUTCMonth() - 1); d = J.dStr(x).slice(0, 8) + dd.padStart(2, "0"); } }
+        toks.push({ k: "dia", data: d, evento: d === c.data, sozinho: null, i: m.index });
+      }
+      else if (g.abs) { const hj = J.agora().data; toks.push({ k: "dia", data: g.abs === "hoje" ? hj : g.abs === "amanha" ? J.addDias(hj, 1) : J.addDias(hj, 2), sozinho: null, i: m.index }); }
+      else if (g.ruim) toks.push({ k: "ruim", i: m.index });
+      else if (g.hora) {
+        let H = Number(g.h1 || g.h2 || g.h3), M = Number(g.m1 || g.m2 || 0);
+        const per = g.p1 || g.p2 || g.p3 || "";
+        if ((per === "tarde" || per === "noite") && H < 12) H += 12;
+        if (H > 23 || M > 59) continue;
+        toks.push({ k: "hora", h: String(H).padStart(2, "0") + ":" + String(M).padStart(2, "0"), i: m.index });
+      }
+    }
+    /* onde começa a parte dos avisos: na primeira palavra de aviso ou no primeiro "dia anterior / mesmo dia / X antes" */
+    const pa = soAvisos ? 0 : (t.search(PALAVRA_AVISO) + 1 || Infinity) - 1;
+    const pd = toks.find((x) => x.k === "sem" || x.k === "rel" || (x.k === "dia" && x.off != null));
+    const ini = Math.min(pa, pd ? pd.i : Infinity);
+    if (ini === Infinity) return null;
+    const av = toks.filter((x) => x.i >= ini);
+    if (av.some((x) => x.k === "ruim")) return null;
+    if (av.some((x) => x.k === "sem")) return av.some((x) => x.k === "rel" || x.k === "hora") ? null : -1;
+    const inicio = J.instante(c.data, c.diaInteiro ? "08:00" : c.inicio);
+    const diaDe = (a) => (a.data ? a.data : J.addDias(c.data, -a.off));
+    const out = [];
+    /* "às 7h no dia anterior e às 14h no mesmo dia": quando o primeiro horário vem antes do primeiro dia,
+       cada horário vale para o dia dito DEPOIS dele; senão, para o dia dito ANTES dele */
+    const iDia = av.findIndex((x) => x.k === "dia"), iHora = av.findIndex((x) => x.k === "hora");
+    const depois = iDia >= 0 && iHora >= 0 && iHora < iDia;
+    let ancora = null, soltas = [], usada = false;
+    const fechar = () => { if (ancora && !usada && ancora.sozinho != null) out.push(ancora.sozinho); };
+    av.forEach((x) => {
+      if (x.k === "rel") { out.push(x.min); return; }
+      if (x.k === "dia") {
+        fechar(); usada = false;
+        if (soltas.length) { soltas.forEach((h) => out.push({ d: diaDe(x), h, ev: x.evento || x.off === 0 })); soltas = []; usada = true; }
+        ancora = depois ? null : x;
+        if (depois && !usada && x.sozinho != null) out.push(x.sozinho);
+        return;
+      }
+      if (x.k === "hora") {
+        if (ancora) { out.push({ d: diaDe(ancora), h: x.h, ev: ancora.evento || ancora.off === 0 }); usada = true; }
+        else soltas.push(x.h);
+      }
+    });
+    fechar();
+    /* horários sem dia: "me avisa às 14h" = no dia do compromisso (ou, no modo "depois", no último dia dito) */
+    const ultimo = depois ? [...av].reverse().find((x) => x.k === "dia") : null;
+    soltas.forEach((h) => out.push(ultimo ? { d: diaDe(ultimo), h, ev: ultimo.evento || ultimo.off === 0 } : { d: c.data, h, ev: true }));
+    const itens = out.map((o) => {
+      if (typeof o === "number") return { min: o };
+      if (o.ev && !c.diaInteiro && (o.h === c.inicio || o.h === c.fim) && !soAvisos) return null; // é o horário do próprio compromisso
+      return { off: Math.round((J.dObj(c.data) - J.dObj(o.d)) / 86400000), h: o.h };
+    }).filter(Boolean);
+    const mins = C.recalcularAvisos(itens, c);
+    if (!mins) return null;
+    return { mins, itens };
   };
 
   /* Pedidos simples que o próprio app resolve, sem gastar a IA */
@@ -205,21 +315,27 @@ Responda SOMENTE com JSON neste formato:
         else { const dia = t.match(/\bdia (\d{1,2})\b/); if (dia) { let d = `${ag.data.slice(0, 7)}-${dia[1].padStart(2, "0")}`; if (d < ag.data) { const x = J.dObj(ag.data.slice(0, 7) + "-01"); x.setUTCMonth(x.getUTCMonth() + 1); d = J.dStr(x).slice(0, 8) + dia[1].padStart(2, "0"); } data = d; } }
       }
     }
-    const hs = [...t.matchAll(/\b(\d{1,2})(?:h|:)(\d{2})?\b|\b(\d{1,2})\s*horas?\b(?!\s*antes)/g)].map((m) => `${(m[1] || m[3]).padStart(2, "0")}:${m[2] || "00"}`).filter((h) => Number(h.slice(0, 2)) < 24);
+    /* a parte dos avisos ("avisos no dia anterior às 7h...") não entra no horário nem no título */
+    const corte = t.search(/\b(lembretes?|avisos?|avisa[r]?|avise|me lembr\w*|notific\w*|alarmes?|dia anterior|vespera|mesmo dia|\d+\s*(min\w*|horas?|h|dias?) antes|um dia antes)\b/);
+    const horasDe = (x) => [...x.matchAll(/\b(\d{1,2})(?:h|:)(\d{2})?\b|\b(\d{1,2})\s*horas?\b(?!\s*antes)/g)].map((m) => `${(m[1] || m[3]).padStart(2, "0")}:${m[2] || "00"}`).filter((h) => Number(h.slice(0, 2)) < 24);
+    const antesDosAvisos = corte > 0 ? t.slice(0, corte) : "";
+    const hs = antesDosAvisos && horasDe(antesDosAvisos).length ? horasDe(antesDosAvisos) : horasDe(t);
+    const textoEvento = antesDosAvisos && horasDe(antesDosAvisos).length ? texto.slice(0, corte) : texto;
     const diaInteiro = /dia (todo|inteiro)/.test(t);
     const pareceAgenda = data || hs.length || /\b(agend|marc|anot|lembr)/.test(t);
     if (!pareceAgenda) return { acao: "conversa", resposta: J.gemini.temChave() ? "Estou sem conexão com meu cérebro agora, senhor. Por enquanto, consigo marcar e listar compromissos." : "Para conversar comigo sobre tudo, configure minha chave do Google em Ajustes, senhor. Por enquanto, consigo marcar e listar compromissos." };
     if (!data) return { acao: "perguntar", resposta: "Pois não, senhor. Para qual dia?" };
     if (!hs.length && !diaInteiro) return { acao: "perguntar", resposta: "Perfeitamente, senhor. E a que horas?" };
     if (data === ag.data && hs[0] && hs[0] < ag.hora && /\b(domingo|segunda|terca|quarta|quinta|sexta|sabado)/.test(t)) data = J.addDias(data, 7);
-    let titulo = texto.replace(/\b(agenda[r]?|marca[r]?|anota[r]?|agende|marque|anote|por favor|pra mim|para mim|jarbas)\b/gi, "")
+    let titulo = textoEvento.replace(/\b(agenda[r]?|marca[r]?|anota[r]?|agende|marque|anote|por favor|pra mim|para mim|jarbas)\b/gi, "")
       .replace(/\b(hoje|amanh[ãa]|depois de amanh[ãa]|(na |no |nessa |neste |nesta |nesse )?(domingo|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado)(-feira)?|dia \d{1,2}|\d{1,2}\/\d{1,2}(\/\d{2,4})?)\b/gi, "")
       .replace(/\b(com )?(lembrete|aviso)?\s*(de )?\d+\s*(min(utos)?|horas?|dias?)\s*antes\b|\b(meia hora|um dia) antes\b|\bna hora\b|\bsem (lembrete|aviso)\b/gi, "")
       .replace(/\b(às|as|das|de|até|ate|a)?\s*\d{1,2}(h|:)\d{0,2}\b|\b\d{1,2}\s*horas?\b/gi, "")
       .replace(/\b(dia (todo|inteiro))\b/gi, "").replace(/[,.!?]/g, " ").replace(/\s+(às|as|das|até|ate|e|o|a|um|uma|na|no|com|de)\s*$/i, "").replace(/\s{2,}/g, " ").trim().replace(/^(um|uma|o|a)\s+/i, "");
     const inicio = diaInteiro ? "" : hs[0], fim = diaInteiro ? "" : hs[1] || "";
     const lm = t.match(/((?:\d+(?:[.,]\d+)?|um|uma|dois|duas|tres|cinco|dez|quinze|vinte|trinta|meia)\s*(?:segundos?|minutos?|min|horas?|h|dias?)(?:\s*e\s*meia)?)\s*antes/);
-    const lembrete = /sem (lembrete|aviso)/.test(t) ? -1 : /\bna hora\b/.test(t) ? 0 : lm ? C.lerLembrete(lm[1]) : /vespera|dia anterior/.test(t) ? 1440 : null;
+    const pedidos = C.avisosPedidos(texto, { data, inicio, fim, diaInteiro });
+    const lembrete = pedidos != null ? pedidos : /sem (lembrete|aviso)/.test(t) ? -1 : /\bna hora\b/.test(t) ? 0 : lm ? C.lerLembrete(lm[1]) : /vespera|dia anterior/.test(t) ? 1440 : null;
     return { acao: "agendar", compromisso: { titulo: titulo || "Compromisso", data, inicio, fim, diaInteiro, lembrete, local: "", calendario: /loja|trabalho|cliente|fornecedor|reuni/.test(t) ? "Trabalho" : "Pessoal" } };
   };
 })(window.J);
