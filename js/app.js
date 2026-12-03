@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.10.1";
+  const VERSAO = "1.10.2";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -217,9 +217,12 @@
     for (let t = base; t < inicio && out.length < 48; t += min * 60000) out.push(Math.round((t - agora) / 1000));
     return out;
   }
-  function juntarAvisos(c, extras) {
+  /* texto do pedido (digitado ou transcrito do áudio) */
+  const textoPedido = (r) => String(r._texto || r.transcricao || "");
+  /* trocar = ele só falou de avisos com dia e hora: eles substituem o que a IA pôs em "lembrete" (não somam) */
+  function juntarAvisos(c, extras, trocar) {
     if (!extras.length) return;
-    const atual = c.lembrete == null || c.lembrete === -1 ? [] : J.listaLembretes(c.lembrete);
+    const atual = trocar || c.lembrete == null || c.lembrete === -1 ? [] : J.listaLembretes(c.lembrete);
     c.lembrete = A.normalizarLembrete(atual.concat(extras));
   }
 
@@ -442,7 +445,18 @@
         if (c.lembrete == null && anterior && anterior.lembrete != null && pendente.tipo === "confirmar") c.lembrete = anterior.lembrete;
         const rc = r.compromisso || {};
         const daqui0 = [].concat(rc.avisosDaqui != null ? rc.avisosDaqui : r.avisosDaqui || []).concat(aCada(c, rc.avisosACada || r.avisosACada));
-        juntarAvisos(c, avisosExtras(c, daqui0, rc.avisosEm != null ? rc.avisosEm : r.avisosEm));
+        /* avisos ditos com dia e hora ("no dia anterior às 7h, no mesmo dia às 7h e às 14h"): o app lê do
+           próprio pedido e cria EXATAMENTE esses, no lugar do que a IA calculou (nada somado nem inventado) */
+        const det = A.valido(c) ? J.cerebro.avisosDetalhe(textoPedido(r), c) : null;
+        const extras0 = avisosExtras(c, daqui0, rc.avisosEm != null ? rc.avisosEm : r.avisosEm);
+        delete c._avisos;
+        if (det === -1) c.lembrete = -1;
+        else if (det) { c.lembrete = det.mins; c._avisos = det.itens; }
+        else if (anterior && anterior._avisos && !extras0.length && J.cerebro.recalcularAvisos(anterior._avisos, c)) {
+          /* corrigiu o dia ou a hora: os avisos combinados continuam nos mesmos horários ditos (véspera às 7h etc.) */
+          c.lembrete = J.cerebro.recalcularAvisos(anterior._avisos, c); c._avisos = anterior._avisos;
+        }
+        else juntarAvisos(c, extras0, !/\bantes\b|\bna hora\b|\bno horario\b/.test(J.semAcento(textoPedido(r))));
         if (!A.valido(c)) { await dizer(resp && r.acao !== "agendar" ? resp : "Perdão, senhor, não peguei o dia ou o horário. Pode repetir?"); return porVoz && ouvirDeNovo(); }
         if (c.lembrete == null) return perguntarLembrete(c, id, porVoz);
         return pedirConfirmacao(c, id, porVoz);
@@ -469,6 +483,9 @@
         const extras = avisosExtras(pendente.c, [].concat(r.avisosDaqui || []).concat(aCada(pendente.c, r.avisosACada)), r.avisosEm);
         let m = A.normalizarLembrete(r.minutos);
         if (extras.length) m = A.normalizarLembrete((m == null || m === -1 ? [] : m).concat(extras));
+        const det = J.cerebro.avisosDetalhe(textoPedido(r), pendente.c, true);
+        if (det === -1) m = -1;
+        else if (det) { m = A.normalizarLembrete(det.mins); pendente.c._avisos = det.itens; }
         if (m == null) { await dizer("Perdão, senhor. Quanto tempo antes devo lembrá-lo? Por exemplo, 30 minutos antes ou um dia antes."); return porVoz && ouvirDeNovo(); }
         const p = pendente; if (p.chips) p.chips.remove(); p.cartao.remove(); pendente = null;
         if (p.tarefa) {
