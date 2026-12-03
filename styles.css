@@ -188,6 +188,9 @@ a{color:var(--lat2)}
 
 /* folha */
 .folha{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end}
+/* com o teclado aberto, a folha fica só na parte visível da tela (acima do teclado) */
+.folha{bottom:auto;height:var(--altura)}
+body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8px)}
 .folha-fundo{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:aparece .2s}
 .folha-caixa{position:relative;width:100%;max-width:720px;margin:0 auto;max-height:calc(var(--altura) - var(--st) - 20px);overflow-y:auto;background:var(--bg2);border-radius:24px 24px 0 0;border-top:1px solid var(--linha);padding:8px max(18px,var(--sr)) calc(var(--sb) + 18px) max(18px,var(--sl));animation:sobe .25s ease-out}
 .folha-topo{display:flex;align-items:center;justify-content:space-between;padding:8px 0 12px}
