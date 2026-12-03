@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.10.0";
+  const VERSAO = "1.10.1";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -36,18 +36,23 @@
   function digitando() { const e = el("div", { class: "digitando", "aria-label": "Jarbas está pensando" }, el("i"), el("i"), el("i")); chat.append(e); rolar(); return e; }
 
   /* Jarbas diz algo: escreve, guarda e fala. Retorna quando terminar de falar. */
-  /* cumprimento do dia: só na primeira mensagem do senhor em cada dia */
+  /* cumprimento por período: na primeira mensagem do senhor de cada manhã, tarde e noite */
   let saudarAgora = false;
+  function periodoAtual() {
+    const { data, hora } = J.agora(); const h = Number(hora.slice(0, 2));
+    if (h < 5) { const d = J.dObj(data); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10) + "-noite"; } // madrugada = noite anterior
+    return data + (h < 12 ? "-manha" : h < 18 ? "-tarde" : "-noite");
+  }
   function marcarSaudacao() {
-    const hoje = J.agora().data;
-    if (J.store.get("saudacao.dia", "") !== hoje) { J.store.set("saudacao.dia", hoje); saudarAgora = true; }
+    const p = periodoAtual();
+    if (J.store.get("saudacao.periodo", "") !== p) { J.store.set("saudacao.periodo", p); saudarAgora = true; }
   }
   function dizer(texto, { falar = true, guardar = true } = {}) {
     if (saudarAgora) {
       saudarAgora = false;
-      const s = J.saudacao();
-      texto = String(texto || "").replace(/^(bom dia|boa tarde|boa noite)[,!.]?\s*(senhor[,!.]?)?\s*/i, "");
-      texto = /^amém/i.test(texto) ? texto.replace(/^(amém[,!.]?\s*(senhor[,!.]?)?)\s*/i, () => `Amém! ${s}, senhor. `).trim() : /^(sim|às suas ordens|pronto|estou aqui|sistemas)/i.test(texto) ? `${s}, senhor. ${texto.replace(/^sim, senhor\.\s*/i, "")}`.trim() : `${s}, senhor. ${texto}`.trim();
+      const s = `A paz de Deus, senhor, ${J.saudacao().toLowerCase()}.`;
+      texto = String(texto || "").replace(/^(a\s+)?paz\s+de\s+deus[,!.]?\s*(senhor[,!.]?)?\s*/i, "").replace(/^(bom dia|boa tarde|boa noite)[,!.]?\s*(senhor[,!.]?)?\s*/i, "");
+      texto = /^amém/i.test(texto) ? texto.replace(/^(amém[,!.]?\s*(senhor[,!.]?)?)\s*/i, () => `Amém! ${s} `).trim() : /^(sim|às suas ordens|pronto|estou aqui|sistemas)/i.test(texto) ? `${s} ${texto.replace(/^sim, senhor\.\s*/i, "")}`.trim() : `${s} ${texto}`.trim();
     }
     bolha("jarbas", texto);
     if (guardar) { historico.push({ de: "jarbas", texto, t: Date.now() }); salvarHist(); }
@@ -998,7 +1003,7 @@
       el("p", { class: "rodape", text: `Jarbas ${VERSAO} · seu assistente pessoal` }));
   }
   V.onVozes = () => { if (telaAtual === "ajustes") renderAjustes(); };
-  function testarVoz() { V.destravar(); V.falar(`${J.saudacao()}, senhor. Sou o Jarbas. Em que posso ajudá-lo?`, { forcar: true }); }
+  function testarVoz() { V.destravar(); V.falar(`A paz de Deus, senhor, ${J.saudacao().toLowerCase()}. Sou o Jarbas. Em que posso ajudá-lo?`, { forcar: true }); }
 
   async function exportar() {
     const dados = JSON.stringify(J.store.exportar(), null, 1);
