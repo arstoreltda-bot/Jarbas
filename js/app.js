@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.9.1";
+  const VERSAO = "1.10.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -115,6 +115,36 @@
     pendente = p;
     return dizer("Quanto tempo antes o senhor deseja que eu o lembre?").then(() => porVoz && ouvirDeNovo());
   }
+  /* tarefa com horário e sem aviso definido: pergunta igual ao agendamento */
+  function perguntarLembreteTarefa(t, porVoz) {
+    descartarPendente();
+    const prim = T.proxima(t) || { data: t.prazo, hora: t.hora };
+    const c = { titulo: t.titulo, data: prim.data, inicio: prim.hora || t.hora, fim: "", diaInteiro: false, local: "" };
+    const p = { tipo: "lembrete", c, tarefa: t };
+    p.cartao = el("div", { class: "cartao" }, el("div", { class: "tt", text: "Tarefa: " + t.titulo }), el("p", { class: "fraco", text: (t.repetir ? "🔁 " : "") + T.rotuloPrazo(t, true) }));
+    chat.append(p.cartao);
+    const chips = el("div", { class: "chips" });
+    [["Na hora", "na hora"], ["5 min antes", "5 minutos antes"], ["15 min antes", "15 minutos antes"], ["30 min antes", "30 minutos antes"], ["1 hora antes", "1 hora antes"], ["Sem aviso", "sem lembrete"]]
+      .forEach(([r, v]) => chips.append(el("button", { class: "chip", type: "button", text: r, onclick: () => enviarTexto(v) })));
+    chat.append(chips); p.chips = chips; rolar();
+    pendente = p;
+    const varias = (t.horas || []).length > 1 || t.repetir;
+    return dizer(`Quanto tempo antes${varias ? " de cada horário" : ""} o senhor deseja que eu o lembre?`).then(() => porVoz && ouvirDeNovo());
+  }
+  /* frase do aviso de uma tarefa já salva */
+  function fraseAvisoTarefa(t) {
+    if (!t.prazo || t.lembrete === -1 || (!t.repetir && t.prazo < J.agora().data)) return "";
+    const cada = (t.horas || []).length > 1 || t.repetir;
+    if (!(t.horas || []).length) return t.repetir ? " Aviso o senhor às 9h de cada dia." : " Aviso o senhor às 9h do dia.";
+    const l = t.lembrete == null ? [0] : J.listaLembretes(t.lembrete);
+    if (l.join() === "0") return cada ? " Aviso o senhor na hora, em cada horário." : " Aviso o senhor na hora.";
+    return ` Aviso o senhor ${J.rotuloLembrete(t.lembrete).replace(/^avisos? /, "")}${cada ? " de cada horário" : ""}.`;
+  }
+  function falaTarefaSalva(t, extra) {
+    const onde = t.lista ? ` na lista ${(T.lista_(t.lista) || T.GERAL).nome}` : "";
+    const quando = t.prazo ? (t.repetir ? ", " + T.rotuloPrazo(t, true).replace(/^a próxima /, "começando ") : ", para " + T.rotuloPrazo(t, true)) : "";
+    return `${extra || ""}Anotado, senhor: ${T.textoItem(t)}${onde}${quando}.${fraseAvisoTarefa(t)}`;
+  }
   function pedirCancelamento(alvo, porVoz) {
     descartarPendente();
     const p = { tipo: "cancelar", c: alvo, id: alvo.id };
@@ -160,7 +190,8 @@
   }
   function recusar() {
     const p = pendente; if (!p) return dizer("Perfeitamente, senhor.");
-    pendente = null; encerrarCartao(p, ["cancelar", "apagarTarefas", "apagarLista", "apagarContato"].includes(p.tipo) ? "Mantido" : "Não marcado", false);
+    pendente = null; encerrarCartao(p, ["cancelar", "apagarTarefas", "apagarLista", "apagarContato"].includes(p.tipo) ? "Mantido" : p.tarefa ? "Não anotada" : "Não marcado", false);
+    if (p.tarefa) return dizer("Tudo bem, senhor, não anotei.");
     return dizer(["cancelar", "apagarTarefas", "apagarLista", "apagarContato"].includes(p.tipo) ? "Perfeitamente, senhor. Deixei como estava." : "Tudo bem, senhor, não marquei.");
   }
 
@@ -233,7 +264,7 @@
         out.push({ t, txt: c.titulo + (quando ? ` (compromisso ${quando})` : "") });
       });
     });
-    T.comoCompromissos().filter((c) => !c.semHora).forEach((c) => {
+    T.comoCompromissos(J.addDias(dIni, -1), J.addDias(new Date(fim - 3 * 3600000).toISOString().slice(0, 10), 1)).filter((c) => !c.semHora).forEach((c) => {
       const base = J.instante(c.data, c.inicio);
       J.listaLembretes(c.lembrete).forEach((m) => { const t = base - m * 60000; if (t >= ini && t < fim) out.push({ t, txt: (c.ehLista ? "lista " : "") + c.titulo }); });
     });
@@ -257,7 +288,7 @@
   }
 
   /* tudo de um dia: compromissos, avisos que tocam nele, tarefas, listas e lembretes repetidos */
-  function resumoDia(dia) {
+  function resumoDia(dia, semTarefas) {
     const hoje = J.agora().data, agora = Date.now();
     const nomeDia = dia === hoje ? "hoje" : dia === J.addDias(hoje, 1) ? "amanhã" : J.diaFrase(dia);
     const partes = [];
@@ -271,13 +302,38 @@
       J.listaLembretes(c.lembrete).forEach((m) => { const t = base - m * 60000; if (t >= ini && t < fim && (dia !== hoje || t >= agora - 60000) && c.data !== dia) avisos.push({ t, txt: `${c.titulo} (${J.diaFrase(c.data)}${c.diaInteiro ? "" : " às " + J.fmtH(c.inicio)})` }); });
     });
     if (avisos.length) partes.push(`${avisos.length === 1 ? "1 aviso" : avisos.length + " avisos"} de compromissos futuros:\n${avisos.sort((a, b) => a.t - b.t).map((x) => `às ${J.fmtH(new Date(x.t - 3 * 3600000).toISOString().slice(11, 16))}, ${x.txt}`).join(";\n")}`);
-    const tarefas = T.pendentes().filter((t) => t.prazo === dia || (dia === hoje && t.prazo && t.prazo < hoje));
-    if (tarefas.length) partes.push(`${tarefas.length === 1 ? "1 tarefa" : tarefas.length + " tarefas"}:\n${tarefas.map((t) => T.textoItem(t) + (t.prazo < hoje ? " (atrasada)" : t.hora ? " às " + J.fmtH(t.hora) : "")).join(";\n")}`);
+    const tarefas = semTarefas ? [] : T.filtrar({ status: "pendentes", de: dia, ate: dia });
+    if (tarefas.length) partes.push(`${tarefas.length === 1 ? "1 tarefa" : tarefas.length + " tarefas"}:\n${tarefas.map(textoTarefaDia(dia)).join(";\n")}`);
     const listas = T.listas().filter((l) => l.data === dia);
     if (listas.length) partes.push(`${listas.length === 1 ? "a lista" : "as listas"} ${listas.map((l) => l.nome + (l.hora ? " às " + J.fmtH(l.hora) : "")).join(" e ")}`);
     if (dia === hoje) { const ps = J.periodicos.lista(); if (ps.length) partes.push(`${ps.length === 1 ? "1 lembrete repetido" : ps.length + " lembretes repetidos"}: ${ps.map((p) => `${p.titulo}, ${J.periodicos.descrever(p)}`).join("; ")}`); }
-    if (!partes.length) return `Nada para ${nomeDia}, senhor: nenhum compromisso, aviso ou tarefa.`;
+    if (!partes.length) return semTarefas ? "" : `Nada para ${nomeDia}, senhor: nenhum compromisso, aviso ou tarefa.`;
     return `Para ${nomeDia}, o senhor tem ${partes.join(".\nE também ")}.`;
+  }
+
+  /* uma tarefa na fala do dia: atrasada, ou com os horários dela */
+  const textoTarefaDia = (dia) => (t) => {
+    const hoje = J.agora().data;
+    if (!t.repetir && t.prazo < hoje) return T.textoItem(t) + " (atrasada)";
+    const hs = t.repetir ? T.vezes(t, dia, dia).filter((x) => x.t > (t.feitoAte || 0) && x.hora).map((x) => x.hora) : t.horas || [];
+    const h = hs.length ? " às " + (hs.length === 1 ? J.fmtH(hs[0]) : hs.slice(0, -1).map(J.fmtH).join(", ") + " e " + J.fmtH(hs[hs.length - 1])) : "";
+    return (t.importante ? "★ " : "") + T.textoItem(t) + h + (t.lista ? ` (${(T.lista_(t.lista) || T.GERAL).nome})` : "");
+  };
+  /* "o que tenho pra hoje": primeiro as tarefas marcadas para hoje; se não houver nenhuma,
+     digo as categorias com pendentes e pergunto se fala uma por uma, todas ou uma específica */
+  async function tarefasDoDia(dia, antes, porVoz) {
+    const hoje = J.agora().data;
+    const nomeDia = dia === hoje ? "hoje" : dia === J.addDias(hoje, 1) ? "amanhã" : J.diaFrase(dia);
+    const doDia = T.filtrar({ status: "pendentes", de: dia, ate: dia });
+    if (doDia.length) {
+      const fr = `${nomeDia.charAt(0).toUpperCase() + nomeDia.slice(1)} o senhor tem ${doDia.length === 1 ? "1 tarefa" : doDia.length + " tarefas"}:\n${doDia.map(textoTarefaDia(dia)).join(";\n")}.`;
+      return dizer(antes ? antes + "\n\nE " + fr.charAt(0).toLowerCase() + fr.slice(1) : fr);
+    }
+    const gs = gruposTarefas({ status: "pendentes" });
+    const semNada = `Para ${nomeDia} o senhor não tem nenhuma tarefa definida`;
+    if (!gs.length) return dizer((antes ? antes + "\n\n" : "") + semNada + ", e não há tarefas pendentes. Tudo em dia, senhor.");
+    const intro = (antes ? antes + "\n\n" : "") + semNada + ", mas tem";
+    return perguntarCategorias({ status: "pendentes" }, gs, porVoz, intro);
   }
 
   /* ---------- executar a decisão do cérebro ---------- */
@@ -305,13 +361,17 @@
     chat.append(chips); p.chips = chips; rolar();
   }
   /* "O senhor tem 6 tarefas em 3 categorias: ... Prefere que eu fale todas de uma vez, uma por vez, ou alguma específica?" */
-  function perguntarCategorias(f, gs, porVoz) {
+  function perguntarCategorias(f, gs, porVoz, intro) {
     descartarPendente();
     const p = { tipo: "categorias", f: Object.assign({}, f, { lista: "" }), falados: [], nomes: gs.map((g) => ({ id: g.id, nome: g.nome })) };
     pendente = p; chipsCategorias(p, gs);
     const total = gs.reduce((s, g) => s + g.itens.length, 0);
     const periodo = f.de ? " " + fraseperiodo(f) : "";
     const cats = eOu(gs.map((g) => `${g.nome}, com ${g.itens.length}`));
+    if (intro) {
+      if (gs.length === 1) return dizer(`${intro} ${total === 1 ? "1 tarefa pendente" : total + " tarefas pendentes"} em ${gs[0].nome}. Deseja que eu fale, senhor?`).then(() => porVoz && ouvirDeNovo());
+      return dizer(`${intro} ${total} tarefas pendentes em ${gs.length} categorias: ${cats}. Quer que eu fale uma por uma, para o senhor escolher qual fazer primeiro, todas de uma vez, ou alguma categoria específica?`).then(() => porVoz && ouvirDeNovo());
+    }
     return dizer(`O senhor tem ${total} tarefas pendentes${periodo}, em ${gs.length} categorias: ${cats}. Prefere que eu fale todas de uma vez, uma categoria por vez, ou alguma categoria específica?`).then(() => porVoz && ouvirDeNovo());
   }
   /* depois de falar uma categoria: pergunta se quer ouvir mais alguma */
@@ -406,6 +466,11 @@
         if (extras.length) m = A.normalizarLembrete((m == null || m === -1 ? [] : m).concat(extras));
         if (m == null) { await dizer("Perdão, senhor. Quanto tempo antes devo lembrá-lo? Por exemplo, 30 minutos antes ou um dia antes."); return porVoz && ouvirDeNovo(); }
         const p = pendente; if (p.chips) p.chips.remove(); p.cartao.remove(); pendente = null;
+        if (p.tarefa) {
+          const salva = T.salvar(Object.assign({}, p.tarefa, { lembrete: m }));
+          J.vibrar(15); if (salva.lista) T.mostrarLista(salva.lista);
+          return dizer(falaTarefaSalva(salva, p.extra));
+        }
         p.c.lembrete = m;
         if (r.alarme === true || /alarme|despert/i.test(r.transcricao || "")) p.c.alarme = true;
         return pedirConfirmacao(p.c, p.id, porVoz);
@@ -428,6 +493,13 @@
           if (listaNova) { T.mostrarLista(listaNova.id); const info = T.rotuloLista(listaNova); return dizer(`${listaCriada ? "Criei a lista" : "A lista"} ${listaNova.nome}${info ? " (" + info.replace(" · 🔔", ", com aviso") + ")" : ""}${listaCriada ? "" : " está pronta"}, senhor. O que devo colocar nela?`).then(() => porVoz && ouvirDeNovo()); }
           await dizer(resp || "Qual é a tarefa, senhor?"); return porVoz && ouvirDeNovo();
         }
+        /* uma tarefa com horário e sem aviso combinado: pergunto quanto tempo antes, como no agendamento */
+        if (itens.length === 1 && itens[0].prazo && itens[0].horas.length && itens[0].lembrete == null) {
+          const criouTxt0 = Object.keys(criadas).length ? `Criei a lista ${Object.values(criadas).map((l) => l.nome).join(" e a lista ")}. ` : "";
+          await perguntarLembreteTarefa(itens[0], porVoz);
+          if (pendente && pendente.tarefa) pendente.extra = criouTxt0;
+          return;
+        }
         const feitas = itens.map((t) => T.salvar(t));
         J.vibrar(15);
         const listasUsadas = [...new Set(feitas.map((t) => t.lista || ""))];
@@ -436,10 +508,7 @@
         const ondeTxt = listasUsadas.length === 1 && listasUsadas[0] ? ` na lista ${nomeL(listasUsadas[0])}` : "";
         const criouTxt = Object.keys(criadas).length ? `Criei a lista ${Object.values(criadas).map((l) => l.nome).join(" e a lista ")}. ` : "";
         if (feitas.length === 1) {
-          const t = feitas[0];
-          let f = `${criouTxt}Anotado, senhor: ${T.textoItem(t)}${ondeTxt}${t.prazo ? ", para " + T.rotuloPrazo(t, true) : ""}.`;
-          if (t.prazo && t.prazo >= J.agora().data && t.lembrete !== -1) f += t.hora ? (t.lembrete == null || J.listaLembretes(t.lembrete).join() === "0" ? " Aviso o senhor na hora." : ` Aviso o senhor ${J.rotuloLembrete(t.lembrete).replace(/^avisos? /, "")}.`) : " Aviso o senhor às 9h do dia.";
-          return dizer(f);
+          return dizer(falaTarefaSalva(feitas[0], criouTxt));
         }
         const compras = listasUsadas.length === 1 && (T.lista_(listasUsadas[0]) || {}).tipo === "compras";
         return dizer(`${criouTxt}Anotei ${feitas.length} ${compras ? "itens" : "tarefas"}${ondeTxt}: ${feitas.map((t) => T.textoItem(t)).join(", ")}.`);
@@ -535,6 +604,9 @@
         const lc = alvos.every((t) => t.lista && t.lista === alvos[0].lista) ? T.lista_(alvos[0].lista) : null;
         if (lc && lc.tipo === "compras") { const f2 = T.itensDa(lc.id).filter((t) => !t.feita).length; return dizer(`No carrinho: ${alvos.map((t) => t.titulo).join(", ")}. ${f2 ? (f2 === 1 ? "Falta 1 item" : `Faltam ${f2} itens`) + " na lista." : "Tudo comprado, senhor ✓"}`); }
         const faltam = T.pendentes().length;
+        const rep1 = alvos.length === 1 && alvos[0].repetir ? T.obter(alvos[0].id) : null;
+        const prox1 = rep1 && !rep1.feita ? T.proxima(rep1) : null;
+        if (prox1) return dizer(`Feito ✓ ${alvos[0].titulo}. A próxima vez é ${J.diaFrase(prox1.data)}${prox1.hora ? " às " + J.fmtH(prox1.hora) : ""}.`);
         return dizer(`${alvos.length === 1 ? "Feito ✓ " + alvos[0].titulo + "." : `Marquei ${alvos.length} tarefas como feitas.`} ${faltam ? `Restam ${faltam === 1 ? "1 pendente" : faltam + " pendentes"}.` : "Nenhuma pendente, senhor. Muito bem."}`);
       }
       case "tarefa_apagar": {
@@ -546,10 +618,12 @@
         const t = T.obter(r.id);
         if (!t || !r.tarefa) { await dizer(resp || "Qual tarefa o senhor deseja mudar?"); return porVoz && ouvirDeNovo(); }
         const novo = T.alterar(t.id, r.tarefa);
-        return dizer(`Alterado, senhor: ${novo.titulo}${novo.prazo ? ", para " + T.rotuloPrazo(novo, true) : ", sem prazo"}.`);
+        return dizer(`Alterado, senhor: ${novo.titulo}${novo.prazo ? (novo.repetir ? ", " + T.rotuloPrazo(novo, true) : ", para " + T.rotuloPrazo(novo, true)) : ", sem prazo"}.${fraseAvisoTarefa(novo)}`);
       }
       case "tarefa_listar": {
         const f = Object.assign({ status: "pendentes" }, r.filtro || {});
+        /* tarefas de um dia ("o que tenho pra fazer hoje"): as do dia; se não houver, as categorias */
+        if (f.status === "pendentes" && f.de && (!f.ate || f.ate === f.de) && f.de >= J.agora().data && !f.lista && !String(f.termo || "").trim() && !f.atrasadas && !f.semPrazo) return tarefasDoDia(f.de, "", porVoz);
         /* pedido geral de tarefas: cito as categorias e pergunto como ele quer ouvir */
         if (f.status === "pendentes" && !f.lista && !String(f.termo || "").trim() && !f.atrasadas && !f.semPrazo) {
           const gs = gruposTarefas(f);
@@ -572,7 +646,11 @@
         return lf && f.status === "pendentes" ? maisCategorias(f, lf, porVoz) : undefined;
       }
       case "tarefa_categoria": return escolherCategoria(r, porVoz);
-      case "resumo_dia": return dizer(resumoDia(r.dia || J.agora().data));
+      case "resumo_dia": {
+        const dia = r.dia || J.agora().data;
+        if (dia < J.agora().data) return dizer(resumoDia(dia));
+        return tarefasDoDia(dia, resumoDia(dia, true), porVoz);
+      }
       case "clima": {
         try { return dizer(await J.clima.previsao(r.cidade, r.dia)); }
         catch (e) {
@@ -842,7 +920,7 @@
   function avisarTarefa(c) {
     avisoAtual = c;
     $("aviso-t").textContent = (c.ehLista ? "Lista: " : "Tarefa: ") + c.titulo;
-    $("aviso-s").textContent = c.semHora ? "Para hoje" : "Prazo às " + J.fmtH(c.inicio);
+    $("aviso-s").textContent = c.semHora ? "Para hoje" : (c.repete ? "Às " : "Prazo às ") + J.fmtH(c.inicio);
     $("aviso").hidden = false;
     V.destravar(); V.som("aviso"); J.vibrar([200, 100, 200]);
     if (c.periodico) { $("aviso-t").textContent = "⏰ " + c.titulo; $("aviso-s").textContent = `Lembrete ${c.numero} de ${c.total} · ${J.fmtH(c.inicio)}`; setTimeout(() => dizer(`Com licença, senhor. Lembrete: ${c.titulo}.`), 1100); return; }

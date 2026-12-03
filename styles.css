@@ -339,3 +339,13 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .fn-sep{height:1px;background:var(--linha);margin:3px 0}
 .fn-larga{width:100%}
 .abas button span{white-space:nowrap}
+/* tarefas: vários horários e dias da semana (v1.10.0) */
+.tf-horas{display:flex;flex-direction:column;gap:8px}
+.tf-hora{display:flex;gap:8px;align-items:center}
+.tf-hora input{flex:1;min-width:0}
+.tf-tirar{flex:none;font-size:22px;line-height:1;color:var(--suave)}
+.tf-mais-hora{align-self:flex-start;padding:4px 0}
+.tf-dias{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.tf-dias[hidden]{display:none}
+.tf-dias .chip{min-width:44px;padding:8px 10px}
+.tf-dias .chip.ativo{background:var(--lat);color:var(--lat-tinta);border-color:var(--lat)}

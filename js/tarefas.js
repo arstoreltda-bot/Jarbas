@@ -56,6 +56,13 @@
       T.itensDa(l.id).forEach((t) => { if (t.feita) J.store.atualizar(COL, t.id, { feita: false, feitaEm: null }); });
       mudou = true;
     });
+    /* tarefas que se repetem: passou o dia, vão para a próxima vez (o dia perdido fica para trás) */
+    J.store.lista(COL).forEach((t) => {
+      if (!t.repetir || t.feita) return;
+      const p = T.proxima(T.normalizar(Object.assign({}, t)));
+      if (!p) { J.store.atualizar(COL, t.id, { feita: true, feitaEm: new Date().toISOString() }); mudou = true; }
+      else if (p.data !== t.prazo) { J.store.atualizar(COL, t.id, { prazo: p.data }); mudou = true; }
+    });
     if (mudou) T.mudou();
   };
   T.rotuloLista = function (l) {
@@ -81,12 +88,25 @@
     const nums = { um: "1", uma: "1", dois: "2", duas: "2", tres: "3", "três": "3", meia: "½" };
     return { qtd: ((nums[m[1].toLowerCase()] || m[1]) + (m[2] ? " " + m[2] : "")).trim(), titulo: m[3] };
   };
+  const hh = (h) => { const m = String(h || "").match(/^(\d{1,2}):(\d{2})/); return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
+  const REPETE = ["diario", "semanal", "mensal"];
   T.normalizar = function (t) {
-    t = Object.assign({ titulo: "", prazo: "", hora: "", lembrete: null, importante: false, notas: "", feita: false, lista: "", qtd: "" }, t || {});
+    t = Object.assign({ titulo: "", prazo: "", hora: "", horas: [], lembrete: null, importante: false, notas: "", feita: false, lista: "", qtd: "", repetir: "", dias: [], ate: "", desde: "", feitoAte: 0 }, t || {});
     t.titulo = String(t.titulo || "").trim().replace(/[.!]+$/, "").slice(0, 160);
     if (t.titulo) t.titulo = t.titulo[0].toUpperCase() + t.titulo.slice(1);
-    t.prazo = /^\d{4}-\d{2}-\d{2}$/.test(t.prazo || "") ? t.prazo : "";
-    const m = String(t.hora || "").match(/^(\d{1,2}):(\d{2})/); t.hora = t.prazo && m ? `${m[1].padStart(2, "0")}:${m[2]}` : "";
+    const dataOk = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "");
+    t.repetir = REPETE.includes(t.repetir) ? t.repetir : "";
+    t.prazo = dataOk(t.prazo) ? t.prazo : t.repetir ? J.agora().data : "";
+    /* vários horários no mesmo dia ("às 8h e às 20h") */
+    const hs = (Array.isArray(t.horas) && t.horas.length ? t.horas : t.hora ? [t.hora] : []).map(hh).filter(Boolean);
+    t.horas = t.prazo ? [...new Set(hs)].sort().slice(0, 12) : [];
+    t.hora = t.horas[0] || "";
+    t.dias = t.repetir === "semanal" ? [...new Set((Array.isArray(t.dias) ? t.dias : []).map(Number).filter((x) => x >= 0 && x <= 6))].sort() : [];
+    if (t.repetir === "semanal" && !t.dias.length) t.dias = [J.diaSemana(t.prazo)];
+    if (t.repetir === "semanal" && t.dias.length === 7) { t.repetir = "diario"; t.dias = []; }
+    t.desde = t.repetir ? (dataOk(t.desde) ? t.desde : t.prazo) : "";
+    t.ate = t.repetir && dataOk(t.ate) && t.ate >= t.desde ? t.ate : "";
+    t.feitoAte = t.repetir ? Number(t.feitoAte) || 0 : 0;
     t.lembrete = t.prazo ? J.agenda.normalizarLembrete(t.lembrete) : null;
     t.importante = !!t.importante; t.feita = !!t.feita;
     t.notas = String(t.notas || "").trim().slice(0, 500);
@@ -95,10 +115,85 @@
     return t;
   };
   T.valida = (t) => !!(t && t.titulo);
-  function campos(t) { return { titulo: t.titulo, prazo: t.prazo, hora: t.hora, lembrete: t.lembrete, importante: t.importante, notas: t.notas, feita: t.feita, feitaEm: t.feita ? t.feitaEm || new Date().toISOString() : null, lista: t.lista, qtd: t.qtd }; }
-  T.salvar = (t) => { const d = J.store.inserir(COL, campos(T.normalizar(t))); T.mudou(); return d; };
-  T.alterar = (id, t) => { const base = T.obter(id); if (!base) return null; const d = J.store.atualizar(COL, id, campos(T.normalizar(Object.assign({}, base, t)))); T.mudou(); return d; };
-  T.concluir = (id, feita = true) => { const d = J.store.atualizar(COL, id, { feita: !!feita, feitaEm: feita ? new Date().toISOString() : null }); T.mudou(); return d; };
+  function campos(t) { return { titulo: t.titulo, prazo: t.prazo, hora: t.hora, horas: t.horas, repetir: t.repetir, dias: t.dias, ate: t.ate, desde: t.desde, feitoAte: t.feitoAte, lembrete: t.lembrete, importante: t.importante, notas: t.notas, feita: t.feita, feitaEm: t.feita ? t.feitaEm || new Date().toISOString() : null, lista: t.lista, qtd: t.qtd }; }
+  /* série nova ou mudada: os horários de hoje que já passaram não contam (não toca atrasado) */
+  function pularPassados(n) {
+    const hoje = J.agora().data, agora = Date.now();
+    const passados = T.vezes(n, hoje, hoje).filter((x) => x.hora && x.t < agora - 60000);
+    if (passados.length) n.feitoAte = Math.max(n.feitoAte || 0, passados[passados.length - 1].t);
+  }
+  /* tarefa nova que se repete: já começa na próxima vez que acontece */
+  T.salvar = (t) => { const n = T.normalizar(t); if (n.repetir) { pularPassados(n); const p = T.proxima(n); if (p) n.prazo = p.data; } const d = J.store.inserir(COL, campos(n)); T.mudou(); return d; };
+  T.alterar = function (id, t) {
+    const base = T.obter(id); if (!base) return null;
+    t = Object.assign({}, t || {});
+    if ("hora" in t && !("horas" in t)) t.horas = t.hora ? [t.hora] : [];
+    else if ("horas" in t) delete t.hora;
+    const mudouSerie = ["prazo", "repetir", "dias"].some((k) => k in t);
+    const n = T.normalizar(Object.assign({}, base, t, mudouSerie ? { desde: "" } : {}));
+    if (n.repetir) { if (mudouSerie || "horas" in t) pularPassados(n); const p = T.proxima(n); if (p) n.prazo = p.data; }
+    const d = J.store.atualizar(COL, id, campos(n)); T.mudou(); return d;
+  };
+  /* tarefa que se repete: "feita" marca só a vez atual e ela volta para a próxima */
+  T.concluir = function (id, feita = true) {
+    const t = T.obter(id); if (!t) return null;
+    if (t.repetir && feita && !t.feita) {
+      const atual = T.proxima(t);
+      const upd = { feitoAntes: t.feitoAte || 0, feitoAte: atual ? atual.t : Date.now() };
+      const prox = T.proxima(Object.assign({}, t, upd));
+      if (prox) upd.prazo = prox.data; else Object.assign(upd, { feita: true, feitaEm: new Date().toISOString() });
+      const d = J.store.atualizar(COL, id, upd); T.mudou(); return d;
+    }
+    if (t.repetir && !feita && !t.feita && t.feitoAntes != null) {
+      const upd = { feitoAte: t.feitoAntes || 0, feitoAntes: null };
+      const p = T.proxima(Object.assign({}, t, upd)); if (p) upd.prazo = p.data;
+      const d = J.store.atualizar(COL, id, upd); T.mudou(); return d;
+    }
+    const d = J.store.atualizar(COL, id, { feita: !!feita, feitaEm: feita ? new Date().toISOString() : null }); T.mudou(); return d;
+  };
+
+  /* ================= repetição (todo dia, dias da semana, todo mês) ================= */
+  const DIAS_P = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+  T.ocorre = function (t, d) {
+    if (!t.repetir) return d === t.prazo;
+    const ini = t.desde || t.prazo;
+    if (d < ini || (t.ate && d > t.ate)) return false;
+    if (t.repetir === "diario") return true;
+    if (t.repetir === "semanal") return (t.dias && t.dias.length ? t.dias : [J.diaSemana(ini)]).includes(J.diaSemana(d));
+    return Number(d.slice(8)) === Number(ini.slice(8));
+  };
+  /* cada vez (dia + horário) entre de e ate; sem horário = o dia (avisa às 9h) */
+  T.vezes = function (t, de, ate) {
+    const out = [], hs = t.horas && t.horas.length ? t.horas : t.hora ? [t.hora] : [""];
+    if (!t.prazo) return out;
+    if (!t.repetir) { if (t.prazo >= de && t.prazo <= ate) hs.forEach((h) => out.push({ data: t.prazo, hora: h, t: J.instante(t.prazo, h || "00:00") })); return out; }
+    let d = de < (t.desde || t.prazo) ? t.desde || t.prazo : de;
+    for (let k = 0; k < 800 && d <= ate; k++, d = J.addDias(d, 1)) {
+      if (t.ate && d > t.ate) break;
+      if (T.ocorre(t, d)) hs.forEach((h) => out.push({ data: d, hora: h, t: J.instante(d, h || "00:00") }));
+    }
+    return out;
+  };
+  /* a próxima vez ainda não feita (de hoje em diante) */
+  T.proxima = function (t) {
+    const hoje = J.agora().data;
+    const v = T.vezes(t, hoje, J.addDias(hoje, 400)).filter((x) => x.t > (t.feitoAte || 0));
+    return v[0] || null;
+  };
+  T.rotuloRepetir = function (t) {
+    if (!t.repetir) return "";
+    let r;
+    if (t.repetir === "diario") r = "todo dia";
+    else if (t.repetir === "mensal") r = `todo dia ${Number((t.desde || t.prazo).slice(8))}`;
+    else {
+      const ds = t.dias && t.dias.length ? t.dias : [J.diaSemana(t.desde || t.prazo)];
+      if (ds.join() === "1,2,3,4,5") r = "de segunda a sexta";
+      else if (ds.join() === "0,6") r = "nos fins de semana";
+      else { const ord = ds.slice().sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((x) => DIAS_P[x]); const s = ord.length === 1 ? ord[0] : ord.slice(0, -1).join(", ") + " e " + ord[ord.length - 1]; r = (ds[0] === 0 || ds[0] === 6) && ds.length === 1 ? "todo " + s : "toda " + s; }
+    }
+    return r + (t.ate ? ` até ${rotuloDia(t.ate)}` : "");
+  };
+  T.rotuloHoras = (t) => { const hs = (t.horas && t.horas.length ? t.horas : t.hora ? [t.hora] : []).map(J.fmtH); return hs.length <= 1 ? hs.join("") : hs.slice(0, -1).join(", ") + " e " + hs[hs.length - 1]; };
   T.remover = (id) => { J.store.remover(COL, id); T.mudou(); };
   T.mudou = () => { if (T.onMudou) T.onMudou(); };
 
@@ -120,6 +215,7 @@
       if (f.de) {
         const ate = f.ate && f.ate >= f.de ? f.ate : f.de;
         const l = T.lista_(t.lista || "");
+        if (t.repetir && !t.feita && T.vezes(t, f.de, ate).some((x) => x.t > (t.feitoAte || 0))) return true;
         const dia = t.prazo || (l && l.data) || "";
         if (!dia) return false;
         const atrasadaConta = !t.feita && f.de <= hoje && dia < hoje;
@@ -132,14 +228,16 @@
   T.paraIA = function () {
     const sete = new Date(Date.now() - 7 * 86400000).toISOString();
     return T.lista().filter((t) => !t.feita || String(t.feitaEm || "") > sete).slice(0, 150)
-      .map((t) => ({ id: t.id, titulo: t.titulo, lista: t.lista ? (T.lista_(t.lista) || {}).nome : undefined, qtd: t.qtd || undefined, prazo: t.prazo || undefined, hora: t.hora || undefined, feita: t.feita || undefined, importante: t.importante || undefined }));
+      .map((t) => ({ id: t.id, titulo: t.titulo, lista: t.lista ? (T.lista_(t.lista) || {}).nome : undefined, qtd: t.qtd || undefined, prazo: t.prazo || undefined, horas: t.horas && t.horas.length ? t.horas : t.hora ? [t.hora] : undefined, repetir: t.repetir || undefined, dias: t.dias && t.dias.length ? t.dias : undefined, lembreteMin: t.lembrete == null ? undefined : t.lembrete, feita: t.feita || undefined, importante: t.importante || undefined }));
   };
   T.listasParaIA = () => T.listas().map((l) => ({ id: l.id, nome: l.nome, tipo: l.tipo, data: l.data || undefined, hora: l.hora || undefined, repetir: l.repetir || undefined, pendentes: T.itensDa(l.id).filter((t) => !t.feita).length }));
   T.rotuloPrazo = function (t, curto) {
     if (!t.prazo) return "";
     let d = rotuloDia(t.prazo);
     if (!curto && t.prazo < J.agora().data && !t.feita) d = "atrasada, era " + d;
-    return d + (t.hora ? " às " + J.fmtH(t.hora) : "");
+    const hs = T.rotuloHoras(t);
+    if (t.repetir) return (d === "hoje" || d === "amanhã" ? d + ", " : "a próxima " + d + ", ") + T.rotuloRepetir(t) + (hs ? " às " + hs : "");
+    return d + (hs ? " às " + hs : "");
   };
   T.textoItem = function (t) {
     if (!t.qtd) return t.titulo;
@@ -167,11 +265,16 @@
   };
 
   /* lembretes: tarefas com prazo e listas com dia viram "compromissos" de aviso (com hora, ou às 9h) */
-  T.comoCompromissos = function () {
-    const tarefas = T.pendentes().filter((t) => t.prazo && t.lembrete !== -1).map((t) => ({
-      id: "t-" + t.id, titulo: t.titulo, data: t.prazo, inicio: t.hora || "09:00", fim: "", diaInteiro: false, local: "", tarefa: true, semHora: !t.hora,
-      lembrete: t.lembrete == null ? [0] : t.lembrete,
-    }));
+  T.comoCompromissos = function (de, ate) {
+    const hoje = J.agora().data;
+    de = de || J.addDias(hoje, -1); ate = ate || J.addDias(hoje, 4);
+    const tarefas = [];
+    T.pendentes().filter((t) => t.prazo && t.lembrete !== -1).forEach((t) => {
+      /* uma vez: o prazo (em cada horário); repete: cada vez no período que ainda não foi feita */
+      const vs = t.repetir ? T.vezes(t, de < hoje ? J.addDias(hoje, -1) : de, ate).filter((x) => x.t > (t.feitoAte || 0)) : T.vezes(t, "0000-00-00", "9999-99-99");
+      vs.forEach((v) => tarefas.push({ id: "t-" + t.id, tarefaId: t.id, titulo: t.titulo, data: v.data, inicio: v.hora || "09:00", fim: "", diaInteiro: false, local: "", tarefa: true, semHora: !v.hora, repete: !!t.repetir,
+        lembrete: t.lembrete == null ? [0] : t.lembrete }));
+    });
     const listas = T.listas().filter((l) => l.data && l.lembrete !== -1).map((l) => {
       const n = T.itensDa(l.id).filter((t) => !t.feita).length;
       return { id: "l-" + l.id + "-" + l.data, titulo: l.nome, data: l.data, inicio: l.hora || "09:00", fim: "", diaInteiro: false, local: n ? `${n} ${l.tipo === "compras" ? "ite" + (n > 1 ? "ns" : "m") : "tarefa" + (n > 1 ? "s" : "")}` : "", tarefa: true, ehLista: true, listaId: l.id, semHora: !l.hora, lembrete: l.lembrete == null ? [0] : l.lembrete };
@@ -259,15 +362,15 @@
   }
   function item(t, mostrarLista) {
     const l = t.lista ? T.lista_(t.lista) : null;
-    const sub = [mostrarLista && l ? l.nome : "", T.rotuloPrazo(t, true), t.prazo && t.prazo >= J.agora().data && t.lembrete !== -1 && !t.feita ? "🔔" : "", t.notas].filter(Boolean).join(" · ");
+    const sub = [mostrarLista && l ? l.nome : "", (t.repetir ? "🔁 " : "") + T.rotuloPrazo(t, true), t.prazo && (t.prazo >= J.agora().data || t.repetir) && t.lembrete !== -1 && !t.feita ? "🔔" : "", t.notas].filter(Boolean).join(" · ");
     return el("div", { class: "tf-item card" + (t.feita ? " feita" : "") + (t.importante ? " imp" : "") },
-      el("button", { class: "tf-check", type: "button", "aria-label": t.feita ? "Desmarcar" : "Concluir", html: ICO_OK, onclick: () => { T.concluir(t.id, !t.feita); J.vibrar(12); } }),
+      el("button", { class: "tf-check", type: "button", "aria-label": t.feita ? "Desmarcar" : "Concluir", html: ICO_OK, onclick: () => { const d = T.concluir(t.id, !t.feita); J.vibrar(12); if (t.repetir && !t.feita && d && !d.feita) { const p = T.proxima(d); J.ui.toast(p ? `Feito ✓ Próxima: ${rotuloDia(p.data)}${p.hora ? " às " + J.fmtH(p.hora) : ""}` : "Feito ✓"); } } }),
       el("button", { class: "tf-txt", type: "button", onclick: () => T.abrirForm(t) },
         el("div", { class: "tt" }, t.qtd ? el("span", { class: "qtd", text: t.qtd }) : null, (t.importante ? "★ " : "") + t.titulo), sub ? el("div", { class: "sub", text: sub }) : null));
   }
 
   /* ================= formulários ================= */
-  const LEMBRETES = [[-1, "Sem aviso"], [0, "Na hora (ou às 9h)"], [15, "15 min antes"], [30, "30 min antes"], [60, "1 hora antes"], [120, "2 horas antes"], [1440, "1 dia antes"]];
+  const LEMBRETES = [[-1, "Sem aviso"], [0, "Na hora (ou às 9h)"], [5, "5 min antes"], [10, "10 min antes"], [15, "15 min antes"], [30, "30 min antes"], [60, "1 hora antes"], [120, "2 horas antes"], [1440, "1 dia antes"]];
   const campo = (rot, inp) => el("label", { class: "campo" }, el("span", { text: rot }), inp);
   function seletorLembrete(valor) {
     const lem = el("select", {}); LEMBRETES.forEach(([v, x]) => lem.append(el("option", { value: v, text: x })));
@@ -285,12 +388,43 @@
     const blocoQtd = campo("Quantidade", qtd);
     const temPrazo = el("input", { type: "checkbox" }); temPrazo.checked = !!t.prazo;
     const prazo = el("input", { type: "date", value: t.prazo || J.agora().data });
-    const hora = el("input", { type: "time", value: t.hora || "" });
+    /* horários: um ou vários ("às 8h e às 20h") */
+    const horasBox = el("div", { class: "tf-horas" });
+    const addHora = (v) => {
+      const inp = el("input", { type: "time", value: v || "", "aria-label": "Horário" });
+      const linha = el("div", { class: "tf-hora" }, inp, el("button", { class: "icone tf-tirar", type: "button", "aria-label": "Tirar horário", text: "×", onclick: () => { linha.remove(); if (!horasBox.querySelector(".tf-hora")) addHora(""); } }));
+      horasBox.insertBefore(linha, maisHora); return inp;
+    };
+    const maisHora = el("button", { class: "ligacao tf-mais-hora", type: "button", text: "+ outro horário", onclick: () => addHora("").focus() });
+    horasBox.append(maisHora);
+    (t.horas && t.horas.length ? t.horas : [t.hora || ""]).forEach(addHora);
+    const lerHoras = () => [...horasBox.querySelectorAll("input")].map((i) => i.value).filter(Boolean);
+    /* repetir: não / todo dia / dias da semana / todo mês */
+    const rep = el("select", {}, ...[["", "Uma vez"], ["diario", "Todo dia"], ["semanal", "Dias da semana"], ["mensal", "Todo mês"]].map(([v, x]) => el("option", { value: v, text: x })));
+    rep.value = t.repetir || "";
+    const diasSel = new Set(t.repetir === "semanal" && t.dias && t.dias.length ? t.dias : []);
+    const diasBox = el("div", { class: "tf-dias", role: "group", "aria-label": "Dias da semana" });
+    [1, 2, 3, 4, 5, 6, 0].forEach((d) => {
+      const b = el("button", { class: "chip" + (diasSel.has(d) ? " ativo" : ""), type: "button", text: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][d], "aria-pressed": String(diasSel.has(d)), onclick: () => { diasSel.has(d) ? diasSel.delete(d) : diasSel.add(d); b.classList.toggle("ativo", diasSel.has(d)); b.setAttribute("aria-pressed", String(diasSel.has(d))); } });
+      diasBox.append(b);
+    });
+    const ate = el("input", { type: "date", value: t.ate || "" });
+    const blocoAte = campo("Até (vazio = para sempre)", ate);
+    const rotDia = el("span", { text: "Dia" });
+    const syncRep = () => {
+      if (rep.value === "semanal" && !diasSel.size) { const d0 = J.diaSemana(prazo.value || J.agora().data); diasSel.add(d0); diasBox.querySelectorAll(".chip").forEach((b, i) => { const d = [1, 2, 3, 4, 5, 6, 0][i]; b.classList.toggle("ativo", diasSel.has(d)); b.setAttribute("aria-pressed", String(diasSel.has(d))); }); }
+      diasBox.hidden = rep.value !== "semanal"; blocoAte.hidden = !rep.value; rotDia.textContent = rep.value ? "Começa em" : "Dia";
+    };
+    rep.onchange = syncRep;
     const lem = seletorLembrete(t.lembrete);
     const imp = el("input", { type: "checkbox" }); imp.checked = !!t.importante;
     const notas = el("textarea", { rows: 2, placeholder: "Opcional", maxlength: 500 }); notas.value = t.notas || "";
-    const blocoPrazo = el("div", {}, el("div", { class: "duas" }, campo("Dia", prazo), campo("Hora (opcional)", hora)), campo("Lembrete", lem));
-    const linhaPrazo = el("label", { class: "linha-check" }, temPrazo, el("span", { text: "Tem prazo" }));
+    const blocoPrazo = el("div", {},
+      el("div", { class: "duas" }, el("label", { class: "campo" }, rotDia, prazo), campo("Repetir", rep)), diasBox,
+      el("div", { class: "campo" }, el("span", { text: "Horários (vazio = aviso às 9h)" }), horasBox),
+      el("div", { class: "duas" }, campo("Lembrete", lem), blocoAte));
+    syncRep();
+    const linhaPrazo = el("label", { class: "linha-check" }, temPrazo, el("span", { text: "Tem dia, horário ou repetição" }));
     const sync = () => { const c = (T.lista_(lista.value) || {}).tipo === "compras"; blocoQtd.hidden = !c; linhaPrazo.hidden = c; blocoPrazo.hidden = c || !temPrazo.checked; };
     temPrazo.onchange = sync; lista.onchange = sync; sync();
     const aviso = el("p", { class: "alerta", hidden: true });
@@ -306,7 +440,9 @@
     f.onsubmit = (e) => {
       e.preventDefault();
       const c = (T.lista_(lista.value) || {}).tipo === "compras";
-      const novo = { titulo: titulo.value, lista: lista.value, qtd: c ? qtd.value : "", prazo: !c && temPrazo.checked ? prazo.value : "", hora: !c && temPrazo.checked ? hora.value : "", lembrete: lem.ler(), importante: imp.checked, notas: notas.value };
+      const comDia = !c && temPrazo.checked;
+      const novo = { titulo: titulo.value, lista: lista.value, qtd: c ? qtd.value : "", prazo: comDia ? prazo.value : "", horas: comDia ? lerHoras() : [], repetir: comDia ? rep.value : "", dias: comDia && rep.value === "semanal" ? [...diasSel] : [], ate: comDia && rep.value ? ate.value : "", lembrete: lem.ler(), importante: imp.checked, notas: notas.value };
+      if (comDia && rep.value === "semanal" && !diasSel.size) { aviso.hidden = false; aviso.textContent = "Escolha os dias da semana."; return; }
       if (!T.valida(T.normalizar(Object.assign({}, novo)))) { aviso.hidden = false; aviso.textContent = "Escreva o que é."; return; }
       if (editando) T.alterar(t.id, novo); else T.salvar(novo);
       J.ui.fecharFolha(); J.ui.toast(editando ? "Alterado" : "Anotado");
