@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.9.0";
+  const VERSAO = "1.9.1";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -14,6 +14,9 @@
   J.ui.abrirFolha = (titulo, corpo) => { $("folha-t").textContent = titulo; $("folha-corpo").replaceChildren(corpo); $("folha").hidden = false; };
   J.ui.fecharFolha = () => { $("folha").hidden = true; $("folha-corpo").replaceChildren(); };
   $("folha-x").onclick = J.ui.fecharFolha; $("folha-fundo").onclick = J.ui.fecharFolha;
+  /* iPhone: ao tocar num campo do formulário, rola a folha para o campo ficar visível acima do teclado */
+  const mostrarCampo = (alvo) => { const cx = document.querySelector(".folha-caixa"); if (!cx || !alvo || !cx.contains(alvo)) return; const a = alvo.getBoundingClientRect(), c = cx.getBoundingClientRect(); if (a.top < c.top + 8 || a.bottom > c.bottom - 8) cx.scrollTop += a.top - c.top - Math.max(12, (c.height - a.height) / 3); };
+  $("folha").addEventListener("focusin", (e) => { if (!e.target.matches("input,textarea,select")) return; [80, 350, 700].forEach((ms) => setTimeout(() => document.activeElement === e.target && mostrarCampo(e.target), ms)); });
 
   let estadoAtual = "pronto";
   function estado(e) {
@@ -1019,6 +1022,7 @@
     document.body.classList.toggle("teclado", !!vv && window.innerHeight - vv.height > 120);
     if (vv && vv.offsetTop) window.scrollTo(0, 0);
     if (telaAtual === "conversa") rolar();
+    const ativo = document.activeElement; if (ativo && !$("folha").hidden && ativo.closest && ativo.closest(".folha-caixa")) setTimeout(() => mostrarCampo(ativo), 50);
   }
   if (window.visualViewport) { visualViewport.addEventListener("resize", ajustarAltura); visualViewport.addEventListener("scroll", ajustarAltura); }
   window.addEventListener("resize", ajustarAltura); ajustarAltura();
