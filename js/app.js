@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.11.1";
+  const VERSAO = "1.12.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -142,12 +142,13 @@
     const cada = (t.horas || []).length > 1 || t.repetir;
     if (!(t.horas || []).length) return t.repetir ? " Aviso o senhor às 9h de cada dia." : " Aviso o senhor às 9h do dia.";
     const l = t.lembrete == null ? [0] : J.listaLembretes(t.lembrete);
-    if (l.join() === "0") return cada ? " Aviso o senhor na hora, em cada horário." : " Aviso o senhor na hora.";
+    if (l.join() === "0") return (t.horas || []).length > 1 ? " Aviso o senhor na hora, em cada horário." : t.repetir ? ` Aviso o senhor às ${J.fmtH(t.horas[0])}, em cada dia.` : " Aviso o senhor na hora.";
     return ` Aviso o senhor ${J.rotuloLembrete(t.lembrete).replace(/^avisos? /, "")}${cada ? " de cada horário" : ""}.`;
   }
   function falaTarefaSalva(t, extra) {
     const onde = t.lista ? ` na lista ${(T.lista_(t.lista) || T.GERAL).nome}` : "";
-    const quando = t.prazo ? (t.repetir ? ", " + T.rotuloPrazo(t, true).replace(/^a próxima /, "começando ") : ", para " + T.rotuloPrazo(t, true)) : "";
+    focar("tarefa", t.id);
+    const quando = t.prazo ? ", " + (t.repetir ? T.rotuloFala(t) : "para " + T.rotuloPrazo(t, true)) : "";
     return `${extra || ""}Anotado, senhor: ${T.textoItem(t)}${onde}${quando}.${fraseAvisoTarefa(t)}`;
   }
   function pedirCancelamento(alvo, porVoz) {
@@ -195,9 +196,9 @@
   }
   function recusar() {
     const p = pendente; if (!p) return dizer("Perfeitamente, senhor.");
-    pendente = null; encerrarCartao(p, ["cancelar", "apagarTarefas", "apagarLista", "apagarContato"].includes(p.tipo) ? "Mantido" : p.tarefa ? "Não anotada" : "Não marcado", false);
+    pendente = null; encerrarCartao(p, ["cancelar", "apagarTarefas", "apagarLista", "apagarContato", "tirarLembrete"].includes(p.tipo) ? "Mantido" : p.tarefa ? "Não anotada" : "Não marcado", false);
     if (p.tarefa) return dizer("Tudo bem, senhor, não anotei.");
-    return dizer(["cancelar", "apagarTarefas", "apagarLista", "apagarContato"].includes(p.tipo) ? "Perfeitamente, senhor. Deixei como estava." : "Tudo bem, senhor, não marquei.");
+    return dizer(["cancelar", "apagarTarefas", "apagarLista", "apagarContato", "tirarLembrete"].includes(p.tipo) ? "Perfeitamente, senhor. Deixei como estava." : "Tudo bem, senhor, não marquei.");
   }
 
   /* "daqui a 30 s" e "às 22h50" -> minutos antes do início do compromisso */
@@ -250,6 +251,7 @@
   function pedirApagarTarefas(alvos, porVoz) {
     descartarPendente();
     const p = { tipo: "apagarTarefas", ids: alvos.map((t) => t.id), c: { titulo: alvos[0].titulo } };
+    if (alvos.length === 1) focar("tarefa", alvos[0].id);
     const k = el("div", { class: "cartao perigo" }, el("div", { class: "tt", text: alvos.length === 1 ? "Apagar tarefa" : `Apagar ${alvos.length} tarefas` }));
     const ul = el("div", { class: "det" });
     alvos.forEach((t) => ul.append(el("span", { text: t.feita ? "✓" : "○" }), el("span", { text: t.titulo + (t.prazo ? " · " + T.rotuloPrazo(t, true) : "") })));
@@ -422,6 +424,84 @@
     return maisCategorias(p.f, g, porVoz, p);
   }
 
+  /* ---------- tirar só o lembrete (a tarefa/compromisso continua) ---------- */
+  /* o último item que ele mexeu ou que o Jarbas citou: "esse lembrete" é dele */
+  let foco = J.store.get("foco", null);
+  function focar(tipo, id) { foco = id ? { tipo, id, t: Date.now() } : null; J.store.set("foco", foco); }
+  function ctxLembretes() {
+    const hoje = J.agora().data, P = J.periodicos;
+    const nomeL = (id) => (id ? (T.lista_(id) || {}).nome || "" : "");
+    const focoP = pendente && pendente.tipo === "apagarTarefas" ? pendente.ids.map((id) => ({ tipo: "tarefa", id }))
+      : pendente && pendente.tipo === "cancelar" && pendente.id ? [{ tipo: "compromisso", id: pendente.id }]
+      : pendente && pendente.tipo === "cancelar" && pendente.alvos ? [...new Set(pendente.alvos.map((x) => x.id))].map((id) => ({ tipo: "compromisso", id }))
+      : pendente && pendente.tipo === "apagarLista" ? [{ tipo: "lista", id: pendente.id }]
+      : foco && Date.now() - foco.t < 2 * 3600000 ? [{ tipo: foco.tipo, id: foco.id }] : [];
+    return {
+      tarefas: T.pendentes().map((t) => ({ id: t.id, titulo: t.titulo, lista: nomeL(t.lista), temAviso: !!t.prazo && t.lembrete !== -1 && (!!t.repetir || t.prazo >= hoje) })),
+      listas: T.listas().map((l) => ({ id: l.id, titulo: l.nome, temAviso: !!l.data && l.lembrete !== -1 && (l.data >= hoje || !!l.repetir) })),
+      compromissos: A.lista().filter((c) => c.repetir || c.data >= hoje).map((c) => ({ id: c.id, titulo: c.titulo, temAviso: c.lembrete !== -1 })),
+      periodicos: P ? P.lista().map((p) => ({ id: p.id, titulo: p.titulo })) : [],
+      foco: focoP,
+      recentes: historico.slice(-6, -1).reverse().map((h) => h.texto || ""),
+      forcar: !!(pendente && pendente.tipo === "tirarLembrete"),
+      candidatos: pendente && pendente.tipo === "tirarLembrete" ? pendente.candidatos : undefined,
+    };
+  }
+  function tirarLembreteLocal(texto) {
+    if (!texto || (pendente && ["lembrete", "categorias", "confirmar"].includes(pendente.tipo))) return null;
+    return J.cerebro.tirarLembrete(texto, ctxLembretes());
+  }
+  async function tirarLembretes(r, porVoz) {
+    const P = J.periodicos;
+    let alvos = Array.isArray(r.alvos) ? r.alvos.slice() : [];
+    /* da IA: ids soltos -> descubro o que é cada um */
+    [].concat(Array.isArray(r.ids) ? r.ids : [], r.id ? [r.id] : []).forEach((id) => {
+      const tipo = T.obter(id) ? "tarefa" : A.obter(id) ? "compromisso" : P && P.obter(id) ? "periodico" : T.lista_(id) && id ? "lista" : null;
+      if (tipo && !alvos.some((a) => a.id === id)) alvos.push({ tipo, id });
+    });
+    const p0 = pendente;
+    if (!alvos.length) {
+      const cands = r.candidatos || [];
+      if (!cands.length) { await dizer(resp0(r) || "Não há nenhum lembrete ativo, senhor."); return; }
+      descartarPendente();
+      const chips = el("div", { class: "chips" });
+      cands.forEach((c) => chips.append(el("button", { class: "chip", type: "button", text: c.titulo, onclick: () => enviarTexto(c.titulo) })));
+      chat.append(chips); rolar();
+      pendente = { tipo: "tirarLembrete", candidatos: cands, chips, c: { titulo: "" } };
+      const nomes = cands.map((c) => c.titulo);
+      return dizer(`De qual, senhor? ${nomes.length > 1 ? nomes.slice(0, -1).join(", ") + " ou " + nomes[nomes.length - 1] : nomes[0]}?`).then(() => porVoz && ouvirDeNovo());
+    }
+    if (p0) { pendente = null; if (p0.chips) p0.chips.remove(); encerrarCartao(p0, p0.tipo === "tirarLembrete" ? "✓" : "Mantido, só sem lembrete", true); }
+    const frases = [];
+    alvos.forEach((a) => {
+      if (a.tipo === "tarefa") {
+        const t = T.obter(a.id); if (!t) return;
+        const tinha = t.prazo && t.lembrete !== -1;
+        const n = T.alterar(t.id, { lembrete: -1 });
+        focar("tarefa", t.id);
+        const onde = n.lista ? ` na lista ${(T.lista_(n.lista) || T.GERAL).nome}` : "";
+        const quando = n.prazo ? ", " + T.rotuloFala(n) : "";
+        frases.push(tinha ? `Tirei o lembrete de ${n.titulo}. A tarefa continua${onde}${quando}, sem aviso.` : `${n.titulo} já estava sem lembrete, senhor. A tarefa continua${onde}${quando}.`);
+      } else if (a.tipo === "lista") {
+        const l = T.lista_(a.id); if (!l || !l.id) return;
+        T.alterarLista(l.id, { lembrete: -1 }); focar("lista", l.id);
+        frases.push(`Tirei o lembrete da lista ${l.nome}. A lista continua como estava.`);
+      } else if (a.tipo === "compromisso") {
+        const c = A.obter(a.id); if (!c) return;
+        A.alterar(c.id, Object.assign({}, c, { lembrete: -1 })); focar("compromisso", c.id);
+        frases.push(`Tirei o lembrete de ${c.titulo}. O compromisso continua marcado, sem aviso.`);
+      } else if (a.tipo === "periodico" && P) {
+        const p = P.obter(a.id); if (!p) return;
+        P.parar(p.id);
+        frases.push(`Parei o lembrete de ${p.titulo.charAt(0).toLowerCase() + p.titulo.slice(1)}.`);
+      }
+    });
+    if (!frases.length) { await dizer("Não encontrei esse lembrete, senhor."); return; }
+    J.vibrar(15);
+    return dizer("Pronto, senhor. " + frases.join(" "));
+  }
+  const resp0 = (r) => String(r.resposta || "").trim();
+
   async function executar(r, porVoz) {
     /* a IA disse que não sabe / não tem acesso, ou não respondeu nada: pesquisa na internet */
     if ((r.acao === "conversa" || !r.acao) && G.temChave() && (r.transcricao || r.pergunta || r._texto)) {
@@ -430,7 +510,16 @@
     }
     const resp = (r.resposta || "").trim();
     if (J.financas && J.financas.trata(r.acao)) return J.financas.executar(r, { dizer, porVoz, ouvirDeNovo });
+    /* "cancela esse lembrete" nunca apaga a tarefa: tira só o lembrete */
+    if (["tarefa_apagar", "tarefa_editar", "cancelar", "recusar", "remarcar", "lembrete_parar"].includes(r.acao) && J.cerebro.pedeTirarLembrete(textoPedido(r))) {
+      const loc = J.cerebro.tirarLembrete(textoPedido(r), ctxLembretes());
+      if (loc && (loc.alvos.length || r.acao !== "lembrete_parar")) {
+        if (!loc.alvos.length && (r.id || (r.ids && r.ids.length)) && r.acao !== "recusar") r = Object.assign({}, r, { acao: "tirar_lembrete" });
+        else r = Object.assign(loc, { transcricao: r.transcricao, _texto: r._texto });
+      }
+    }
     switch (r.acao) {
+      case "tirar_lembrete": return tirarLembretes(r, porVoz);
       case "agendar":
       case "remarcar": {
         let id = r.acao === "remarcar" ? r.id : (pendente && pendente.id) || null;
@@ -500,6 +589,7 @@
       case "tarefa_criar":
       case "lista_criar": {
         let brutas = Array.isArray(r.tarefas) ? r.tarefas : r.tarefa ? [r.tarefa] : [];
+        if (brutas.length === 1) brutas = [J.cerebro.ajustarTarefa(textoPedido(r), Object.assign({}, brutas[0]), false)];
         let listaNova = null, listaCriada = false;
         if (r.lista && r.lista.nome) { const x = T.listaOuCria(r.lista.nome, { tipo: r.lista.tipo, data: r.lista.data, hora: r.lista.hora, lembrete: r.lista.lembrete, repetir: r.lista.repetir }); listaNova = x.l; listaCriada = x.criada; }
         const criadas = {}; // nome -> lista criada agora
@@ -639,8 +729,9 @@
       case "tarefa_editar": {
         const t = T.obter(r.id);
         if (!t || !r.tarefa) { await dizer(resp || "Qual tarefa o senhor deseja mudar?"); return porVoz && ouvirDeNovo(); }
-        const novo = T.alterar(t.id, r.tarefa);
-        return dizer(`Alterado, senhor: ${novo.titulo}${novo.prazo ? (novo.repetir ? ", " + T.rotuloPrazo(novo, true) : ", para " + T.rotuloPrazo(novo, true)) : ", sem prazo"}.${fraseAvisoTarefa(novo)}`);
+        const novo = T.alterar(t.id, J.cerebro.ajustarTarefa(textoPedido(r), Object.assign({}, r.tarefa), true));
+        focar("tarefa", novo.id);
+        return dizer(`Alterado, senhor: ${novo.titulo}${novo.prazo ? ", " + (novo.repetir ? T.rotuloFala(novo) : "para " + T.rotuloPrazo(novo, true)) : ", sem prazo"}.${fraseAvisoTarefa(novo) || (novo.lembrete === -1 && novo.prazo ? " Sem lembrete." : "")}`);
       }
       case "tarefa_listar": {
         const f = Object.assign({ status: "pendentes" }, r.filtro || {});
@@ -732,6 +823,7 @@
     try {
       // atalhos instantâneos para respostas simples digitadas
       if (ent.texto && pendente && pendente.tipo === "categorias") r = J.cerebro.categoria(ent.texto, pendente);
+      if (ent.texto) r = tirarLembreteLocal(ent.texto); // "cancela esse lembrete": tira só o lembrete, sem apagar a tarefa
       if (!r && ent.texto && pendente && pendente.tipo !== "categorias") { const l = J.cerebro.local(ent.texto, pendente); if (["confirmar", "recusar", "lembrete"].includes(l.acao)) r = l; }
       if (!r && ent.texto) r = J.cerebro.rapido(ent.texto); // resolve sem a IA quando dá
       if (!r && ent.texto && /^\s*(jarbas[,\s]*)?(a\s+)?paz\s+(de\s+deus|do\s+senhor)[\s,]*(jarbas)?[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(["Amém, senhor.", "Amém, senhor. Em que posso ajudá-lo?", "Amém, senhor. Às suas ordens."], "amem") };
@@ -763,6 +855,8 @@
       if (!tr || r.acao === "naoentendi") { minha.remove(); r.acao = "naoentendi"; }
       else { minha.textContent = tr; minha.classList.remove("carregando"); historico.push({ de: "eu", texto: tr, t: Date.now(), voz: true }); salvarHist(); }
     }
+    /* voz gravada (Gemini): o texto ouvido também passa pelo "tirar só o lembrete" */
+    if (porVoz && ent.audio && r.acao !== "naoentendi" && r.acao !== "tirar_lembrete" && r.transcricao) { const x = tirarLembreteLocal(String(r.transcricao)); if (x) r = Object.assign(x, { transcricao: r.transcricao }); }
     /* resposta falada à pergunta das categorias: entendo aqui mesmo pela transcrição */
     if (porVoz && pendente && pendente.tipo === "categorias" && r.acao !== "naoentendi" && r.acao !== "tarefa_categoria") {
       const c = J.cerebro.categoria(String(r.transcricao || ""), pendente);

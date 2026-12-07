@@ -17,12 +17,13 @@ Ações possíveis (campo "acao"):
 - "confirmar" / "recusar": SOMENTE quando CONTEXTO.pendente existir e for uma confirmação; ele aceitou (sim, pode, confirma, isso, manda ver) ou recusou (não, deixa, cancela).
 - "lembrete": SOMENTE quando CONTEXTO.pendente.tipo for "lembrete" (de compromisso ou de tarefa) e ele responder quanto tempo antes quer o aviso. Preencha "minutos" como em "lembrete" acima (lista de minutos antes do compromisso, ou -1) e, se ele falar em "daqui a..." ou num horário exato, use "avisosDaqui" / "avisosEm" como explicado acima. Se ele pedir alarme, "alarme": true.
 TAREFAS (separadas da agenda). Compromisso = algo marcado num dia/horário em que ele vai estar (reunião, consulta, culto, viagem). Tarefa = algo que ele precisa FAZER ("tenho que pagar o boleto", "preciso comprar ração", "anota a tarefa de ligar pro contador", "me lembra de mandar o orçamento amanhã", "coloca na lista de tarefas"). Se ele disser "tarefa", é sempre tarefa. Ações de tarefas:
-- "tarefa_criar": preencha "tarefas" = LISTA com uma ou mais tarefas {"titulo","lista":"","qtd":"","prazo":"AAAA-MM-DD" ou "","horas":["HH:MM"],"repetir":"","dias":[],"ate":"","lembrete":null,"importante":false,"notas":""}. Título curto no infinitivo, com inicial maiúscula, sem data nem horário ("Pagar o boleto da luz", "Tomar o remédio"). Prazo só se ele disser quando. "horas" = TODOS os horários do dia que ele disser ("às 8h e às 20h" = ["08:00","20:00"]); vazio se não disser horário. REPETIÇÃO de tarefa (igual aos compromissos): "uma vez"/só um dia = repetir ""; "todo dia"/"diariamente"/"uma vez ao dia" = "diario"; dias da semana escolhidos ("toda segunda e quarta", "de segunda a sexta", "dias úteis", "fins de semana", "toda terça") = "semanal" com "dias" = números dos dias (0=domingo, 1=segunda, 2=terça, 3=quarta, 4=quinta, 5=sexta, 6=sábado; dias úteis = [1,2,3,4,5]); "todo mês"/"todo dia 10" = "mensal". Com repetição, "prazo" = a PRIMEIRA vez (a próxima a partir de hoje) e por padrão não tem fim ("ate" vazio); só preencha "ate" (AAAA-MM-DD) se ele disser até quando. Ex.: "me lembra de tomar remédio todo dia às 8h e às 20h" = tarefa_criar {"titulo":"Tomar o remédio","prazo":hoje,"horas":["08:00","20:00"],"repetir":"diario"}. "lembrete" segue as mesmas regras dos compromissos (lista de minutos antes de CADA horário, -1 = sem aviso, null = não falou; o app pergunta quanto tempo antes quando for null). NUNCA use "perguntar" para saber quanto tempo antes numa tarefa: deixe null. "importante" true se ele disser urgente/importante/prioridade.
+- "tarefa_criar": preencha "tarefas" = LISTA com uma ou mais tarefas {"titulo","lista":"","qtd":"","prazo":"AAAA-MM-DD" ou "","horas":["HH:MM"],"repetir":"","dias":[],"ate":"","lembrete":null,"importante":false,"notas":""}. Título curto no infinitivo, com inicial maiúscula, sem data nem horário ("Pagar o boleto da luz", "Tomar o remédio"). Prazo só se ele disser quando. "horas" = TODOS os horários do dia que ele disser ("às 8h e às 20h" = ["08:00","20:00"]); vazio se não disser horário. REPETIÇÃO de tarefa (igual aos compromissos): "uma vez"/só um dia = repetir ""; "todo dia"/"diariamente"/"uma vez ao dia" = "diario"; dias da semana escolhidos ("toda segunda e quarta", "de segunda a sexta", "dias úteis", "fins de semana", "toda terça") = "semanal" com "dias" = números dos dias (0=domingo, 1=segunda, 2=terça, 3=quarta, 4=quinta, 5=sexta, 6=sábado; dias úteis = [1,2,3,4,5]; "todos os dias, só de segunda a sexta" = "semanal" [1,2,3,4,5], nunca "diario"); "todo mês"/"todo dia 10" = "mensal". Com repetição, "prazo" = a PRIMEIRA vez (a próxima a partir de hoje) e por padrão não tem fim ("ate" vazio); só preencha "ate" (AAAA-MM-DD) se ele disser até quando. Ex.: "me lembra de tomar remédio todo dia às 8h e às 20h" = tarefa_criar {"titulo":"Tomar o remédio","prazo":hoje,"horas":["08:00","20:00"],"repetir":"diario"}. "lembrete" segue as mesmas regras dos compromissos (lista de minutos antes de CADA horário, -1 = sem aviso, null = não falou; o app pergunta quanto tempo antes quando for null). "Coloca um lembrete às 7h" = horário 07:00 com "lembrete": [0] (toca às 7h). Para pôr lembrete numa tarefa que JÁ EXISTE, use "tarefa_editar" com o id dela. NUNCA use "perguntar" para saber quanto tempo antes numa tarefa: deixe null. "importante" true se ele disser urgente/importante/prioridade.
 - "tarefa_concluir": ele fez/terminou/concluiu/já pagou. "ids" com as tarefas citadas; se ele disser "todas as de hoje" etc., use "filtro" (abaixo) em vez de ids. "desfazer": true se ele pedir para reabrir/desmarcar como feita.
-- "tarefa_apagar": apagar/excluir/remover tarefas. Mesmas regras de "cancelar": citadas → "ids"; TODAS de um período ou TODAS as concluídas → "filtro"; singular ambíguo → "perguntar" listando as opções.
+- "tarefa_apagar": apagar/excluir/remover TAREFAS (só quando ele falar da tarefa; se falar do lembrete/aviso, é "tirar_lembrete"). Mesmas regras de "cancelar": citadas → "ids"; TODAS de um período ou TODAS as concluídas → "filtro"; singular ambíguo → "perguntar" listando as opções.
 - "tarefa_listar": ver as tarefas ("quais minhas tarefas?", "o que tenho pra fazer hoje?", "o que já fiz?"). Preencha só "filtro"; deixe "resposta" vazia.
   CATEGORIAS de tarefas = as listas (CONTEXTO.listas). "fala as tarefas da categoria Música", "quais as tarefas do Mercado Livre" = "tarefa_listar" com filtro.lista = nome da categoria. O app é quem pergunta se ele quer ouvir todas, uma por vez ou uma categoria.
 - "tarefa_categoria": SOMENTE quando CONTEXTO.pendente.tipo for "categorias" (o Jarbas perguntou quais categorias de tarefas falar). "escolha": "todas" (todas de uma vez / as outras / o resto), "uma_por_uma" (uma por vez / por categoria), "sim" (pode, a próxima, quero), "nao" (não, só isso, chega), "qual" (quer escolher mas não disse qual) ou o NOME de uma categoria de CONTEXTO.pendente.categorias.
+- "tirar_lembrete": ele quer tirar/cancelar/arrancar/desligar SÓ O LEMBRETE (o aviso) de uma tarefa, lista, compromisso ou lembrete repetido, sem apagar a tarefa ("cancela esse lembrete", "tira o lembrete do Breu", "não quero mais lembrete na Compras Breu", "para de me avisar da ração"). "ids" = ids do item (CONTEXTO.tarefas, CONTEXTO.compromissos, CONTEXTO.periodicos ou CONTEXTO.listas); "esse lembrete" = o item de que estavam falando na conversa. NUNCA use "tarefa_apagar", "cancelar" nem "tarefa_editar" quando ele falar só de lembrete/aviso: a tarefa continua, só fica sem aviso.
 - "tarefa_editar": mudar uma tarefa (novo prazo, novo nome, horários, repetição, dias, aviso). "id" + "tarefa" só com os campos que mudam (mesmos campos de tarefa_criar; para trocar os horários mande a lista completa em "horas"; para parar de repetir, "repetir": "").
 "filtro" de tarefas: {"status":"pendentes"|"feitas"|"todas","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","termo":"","atrasadas":false,"semPrazo":false,"lista":""}. Sem período = todas as pendentes. "Hoje" = de e ate de hoje (o app inclui as atrasadas). "lista" = nome da lista quando ele falar de uma lista ("o que falta na lista do mercado"). As tarefas existentes estão em CONTEXTO.tarefas e as listas em CONTEXTO.listas.
 LISTAS: as tarefas ficam em listas por assunto ("Geral" é a padrão; outras como "Mercado Livre", "Compras do mercado", "Casa"). Em cada tarefa de "tarefas", preencha "lista" com o nome da lista quando ele citar uma ("adiciona arroz na lista do mercado" → lista "Compras do mercado" se existir parecida em CONTEXTO.listas; senão use o nome que ele disse, e o app cria). Em listas de compras, cada produto é um item separado; quantidade vai em "qtd" ("2 kg", "3", "1 caixa") e o título é só o produto ("Arroz"). Ações de listas:
@@ -282,6 +283,147 @@ Responda SOMENTE com JSON neste formato:
     if (/\b(especifica|escolher|qual|quais)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "qual" };
     if (/^(sim|pode|quero|claro|ok|isso|manda|fala|proxima|a proxima|continua|segue|bora|vai|com certeza|positivo)\b/.test(t)) return { acao: "tarefa_categoria", escolha: "sim" };
     return null;
+  };
+
+  /* ================= lembretes de TAREFAS: repetição, horário e tirar só o lembrete =================
+     Lidos do próprio texto, sem depender da IA (a IA às vezes confundia "cancela o lembrete" com apagar a tarefa
+     e "todos os dias, só de segunda a sexta" com todo dia). */
+  const DSEM = { domingo: 0, segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6 };
+  const DSEMRE = "(domingo|segunda|terca|quarta|quinta|sexta|sabado)s?(?: ?feiras?)?";
+  const limpo = (texto) => " " + J.semAcento(texto).replace(/[,;!?]|\.(?!\d)/g, " ").replace(/-/g, " ").replace(/\s+/g, " ").trim() + " ";
+  const faixa = (a, b) => { const out = []; for (let d = a, k = 0; k < 7; d = (d + 1) % 7, k++) { out.push(d); if (d === b) break; } return out.sort(); };
+  /* "de segunda a sexta", "dias úteis", "toda terça e quinta", "todo dia", "todo mês" -> {repetir, dias} ou null (não falou) */
+  C.repeticao = function (texto) {
+    const t = limpo(texto);
+    let m;
+    if ((m = t.match(new RegExp("\\b" + DSEMRE + " (?:a|ate) (?:a |o )?" + DSEMRE + "\\b")))) {
+      const dias = m[1] === m[2] ? [0, 1, 2, 3, 4, 5, 6] : faixa(DSEM[m[1]], DSEM[m[2]]);
+      return dias.length === 7 ? { repetir: "diario", dias: [] } : { repetir: "semanal", dias };
+    }
+    if (/\b(dias? uteis|dia de semana|dias de semana|durante a semana|so na semana)\b/.test(t)) return { repetir: "semanal", dias: [1, 2, 3, 4, 5] };
+    if ((m = t.match(new RegExp("\\b(?:exceto|menos|tirando|fora|sem ser)(?: (?:no|na|o|a|os|as|aos|nos|nas))? ((?:" + DSEMRE + "|(?:fins?|fim) de semana|e| )+)")))) {
+      const fora = new Set();
+      if (/(fins?|fim) de semana/.test(m[1])) { fora.add(0); fora.add(6); }
+      for (const x of m[1].matchAll(new RegExp(DSEMRE, "g"))) fora.add(DSEM[x[1]]);
+      if (fora.size && /\b(todo|todos|toda|todas|diari|sempre)\b/.test(t)) return { repetir: "semanal", dias: [0, 1, 2, 3, 4, 5, 6].filter((d) => !fora.has(d)) };
+    }
+    if (/\b(fins? de semana|sabado e domingo|sabados e domingos)\b/.test(t) && /\b(todo|todos|toda|todas|nos|aos|so|sempre|apenas)\b/.test(t)) return { repetir: "semanal", dias: [0, 6] };
+    /* "segundas, quartas e sextas": dia no plural = toda semana */
+    if (/\b(segundas|tercas|quartas|quintas|sextas|sabados|domingos)( ?feiras)?\b/.test(t)) {
+      const dias = new Set(); for (const x of t.matchAll(new RegExp(DSEMRE, "g"))) dias.add(DSEM[x[1]]);
+      return dias.size === 7 ? { repetir: "diario", dias: [] } : { repetir: "semanal", dias: [...dias].sort() };
+    }
+    /* "toda terça e quinta", "às segundas e quartas", "segunda, quarta e sexta" */
+    const lista = t.match(new RegExp("\\b(?:toda|todo|todas|todos|as|aos|nas|nos|so|apenas|somente)(?: as| os| a| o)? " + DSEMRE + "(?:(?: e| ) ?(?:a |as |o |os )?" + DSEMRE + ")*", "g"));
+    if (lista) {
+      const dias = new Set();
+      lista.forEach((s) => { for (const x of s.matchAll(new RegExp(DSEMRE, "g"))) dias.add(DSEM[x[1]]); });
+      const plural = /\b(segundas|tercas|quartas|quintas|sextas|sabados|domingos)\b/.test(t);
+      if (dias.size && (/\b(toda|todo|todas|todos)\b/.test(lista.join(" ")) || plural || dias.size > 1)) return dias.size === 7 ? { repetir: "diario", dias: [] } : { repetir: "semanal", dias: [...dias].sort() };
+    }
+    if (/\b(todo|todos os) (mes|meses)\b|\bmensalmente\b|\btodo dia \d{1,2}\b|\bdia \d{1,2} de (todo|cada) mes\b/.test(t)) return { repetir: "mensal", dias: [] };
+    if (/\b(toda semana|todas as semanas|semanalmente)\b/.test(t)) return { repetir: "semanal", dias: [] };
+    if (/\b(todo dia|todos os dias|diariamente|todo santo dia|uma vez (ao|por) dia|cada dia|dia sim e dia tambem)\b/.test(t)) return { repetir: "diario", dias: [] };
+    if (/\b(so (uma vez|hoje|amanha)|uma vez so|apenas uma vez|nao repete|sem repetir|para de repetir|nao precisa repetir)\b/.test(t)) return { repetir: "", dias: [] };
+    return null;
+  };
+  /* horários do dia ditos para a tarefa ("às 7 da manhã", "7h", "19:30", "às 8 e às 20h") */
+  C.horasTarefa = function (texto) {
+    const t = limpo(texto).replace(/\bmeio dia\b/g, " 12h ").replace(/\bmeia noite\b/g, " 0h ");
+    const out = [];
+    const re = /\b(\d{1,2})(?:h(\d{2})?|:(\d{2}))(?:\s*(?:horas?|hs))?(?: (?:da|de) (manha|tarde|noite|madrugada))?(?!\s*(?:antes|minutos?|min\b))|\b(?:as|a|ao|e|pras?|para)\s+(\d{1,2})(?![h:\/\d])(?:\s*(?:horas?|hs)\b)?( e meia)?(?: (?:da|de) (manha|tarde|noite|madrugada))?(?!\s*(?:dias?|semanas?|minutos?|min\b|segundos?|(?:horas? )?antes|de (?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)))|\b(\d{1,2})\s*(?:horas? )?(?:da|de) (manha|tarde|noite|madrugada)\b/g;
+    let m;
+    while ((m = re.exec(t))) {
+      let H = Number(m[1] || m[5] || m[8]), M = Number(m[2] || m[3] || (m[6] ? 30 : 0));
+      const per = m[4] || m[7] || m[9] || "";
+      if ((per === "tarde" || per === "noite") && H < 12) H += 12;
+      if (H > 23 || M > 59) continue;
+      out.push(String(H).padStart(2, "0") + ":" + String(M).padStart(2, "0"));
+    }
+    return [...new Set(out)].sort();
+  };
+
+  const NOME_AVISO = /\b(lembretes?|avisos?|notificac(?:ao|oes)|alarmes?|alertas?|sininho|despertador)\b/;
+  const VERBO_TIRAR = /\b(cancel\w*|tir(?:a|ar|e|em|ou|ando)|retir\w*|arranc\w*|remov\w*|apag\w*|exclu\w*|delet\w*|desativ\w*|deslig\w*|desmarc\w*|elimin\w*|suspend\w*|limp\w*|par(?:ar|e)|para (?:de|com)|tira fora|some com|sumir com)\b/;
+  const NAO_QUERO = /\b(nao (?:quero|preciso|precisa|vou querer|e pra ter|tem que ter|e para ter)(?: mais)?(?: de)?(?: nenhum| o| os| esse| este| esses| um| ter| ter o| ter esse)? (?:lembretes?|avisos?|notificac(?:ao|oes)|alarmes?)|sem (?:lembretes?|avisos?|notificac(?:ao|oes)|alarmes?)|(?:lembretes?|avisos?) (?:nao|nunca) mais|nao (?:quero )?(?:mais )?(?:lembretes?|avisos?)(?: mais)?|chega de (?:lembretes?|avisos?)|nao (?:me )?(?:lembra|lembre|avisa|avise|notifica|notifique)(?: mais)?\b|para(?:r)? de me (?:lembrar|avisar|notificar)|nao (?:precisa|quero) (?:mais )?(?:me )?(?:lembrar|avisar|notificar|ser lembrado|ser avisado)|nao quero (?:ser )?(?:lembrado|avisado))/;
+  const CRIAR = /\b(coloca\w*|coloqu\w*|poe|por|ponha|bota\w*|cria\w*|crie|adiciona\w*|adicione|anota\w*|anote|marca|marque|muda\w*|mude|troca\w*|troque|altera\w*|altere|ativa|ative|ativar|liga|ligue|ligar|agenda (?:um|uma|pra|para)|me lembra de|me lembre de|programa\w*)\b/;
+  const VAZIAS = new Set(["de", "da", "do", "das", "dos", "a", "o", "as", "os", "e", "para", "pra", "pro", "com", "no", "na", "nos", "nas", "um", "uma", "em", "ao", "aos", "que", "meu", "minha"]);
+  const palavras = (s) => J.semAcento(s).replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !VAZIAS.has(w));
+  /* ele pediu para tirar o lembrete (e não apagar a tarefa)? */
+  C.pedeTirarLembrete = function (texto) {
+    const t = limpo(texto);
+    const semNegacao = t.replace(/\bnao (?:quero|e pra|e para|precisa|vou|pode)? ?(?:apagar|excluir|remover|deletar|tirar|cancelar)? ?(?:a |as |essa |esta |essas |minha |o )?(?:tarefas?|compromissos?|listas?|itens?|item)\b/g, " ");
+    /* ele quer apagar a tarefa (ou o compromisso) mesmo, não só o lembrete */
+    if (/\b(apag|exclu|remov|delet|cancel|tir|desmarc)\w*\s+(?:a |as |essa |esta |essas |minha |o |os |esse |este )?(?:tarefas?|compromissos?|listas?)\b/.test(semNegacao) && !/\b(so|somente|apenas) (?:o |os |esse |este )?(?:lembretes?|avisos?)\b/.test(t)) return false;
+    if (NAO_QUERO.test(t)) return !(CRIAR.test(t) && !/\bnao quero\b/.test(t));
+    if (!NOME_AVISO.test(t) || !VERBO_TIRAR.test(t)) return false;
+    /* "tira o lembrete das 7 e coloca às 8" é troca: fica com a IA */
+    return !/\b(e|depois|mas) (?:me )?(coloca|coloque|poe|bota|cria|crie|adiciona|muda|mude|troca|ativa|liga)\b|\b(coloca|poe|bota|cria|crie|adiciona|ativa) (?:outro|um novo|novo)\b/.test(t);
+  };
+  /* qual item ele citou pelo nome (tarefa, lista, compromisso, lembrete repetido) */
+  function acharPorNome(t, itens) {
+    const tw = new Set(palavras(t));
+    let melhor = 0, achados = [];
+    itens.forEach((it) => {
+      const sig = palavras(it.titulo).filter((w) => w.length >= 2 && !/^\d+$/.test(w));
+      if (!sig.length) return;
+      const tem = sig.filter((w) => tw.has(w) || tw.has(w.replace(/s$/, "")) || tw.has(w + "s")).length;
+      const ok = tem === sig.length || (sig.length >= 3 && tem >= sig.length - 1);
+      if (!ok) return;
+      let s = tem / sig.length + tem * 0.01 + (it.lista && palavras(it.lista).every((w) => tw.has(w)) ? 0.5 : 0) + (it.temAviso ? 0.2 : 0);
+      if (s > melhor + 1e-9) { melhor = s; achados = [it]; } else if (Math.abs(s - melhor) < 1e-9) achados.push(it);
+    });
+    return achados;
+  }
+  /* "cancela esse lembrete", "tira o lembrete do Breu", "não quero mais lembrete na Compras Breu"
+     ctx = {tarefas, listas, compromissos, periodicos: [{id, titulo, lista?, temAviso}], foco: [{tipo,id}], recentes: [texto, do mais novo ao mais antigo], forcar}
+     -> {acao:"tirar_lembrete", alvos:[{tipo,id}]} | {acao:"tirar_lembrete", alvos:[], candidatos:[...]} | null */
+  C.tirarLembrete = function (texto, ctx) {
+    ctx = ctx || {};
+    if (!texto || (!ctx.forcar && !C.pedeTirarLembrete(texto))) return null;
+    const t = limpo(texto);
+    const todos = [].concat(
+      (ctx.tarefas || []).map((x) => Object.assign({ tipo: "tarefa" }, x)),
+      (ctx.listas || []).map((x) => Object.assign({ tipo: "lista" }, x)),
+      (ctx.compromissos || []).map((x) => Object.assign({ tipo: "compromisso" }, x)),
+      (ctx.periodicos || []).map((x) => Object.assign({ tipo: "periodico", temAviso: true }, x)));
+    const base = ctx.forcar && ctx.candidatos ? todos.filter((x) => ctx.candidatos.some((c) => c.tipo === x.tipo && c.id === x.id)) : todos;
+    const so = (l) => ({ acao: "tirar_lembrete", alvos: l.map((x) => ({ tipo: x.tipo, id: x.id })) });
+    /* 1) citou pelo nome */
+    let a = acharPorNome(t, base);
+    if (a.length) {
+      const tarefasA = a.filter((x) => x.tipo === "tarefa");
+      if (tarefasA.length && a.some((x) => x.tipo === "lista")) a = tarefasA; // "Compras Breu": a tarefa Breu da lista Compras
+      return so(a.length > 1 && a.some((x) => x.temAviso) ? a.filter((x) => x.temAviso) : a);
+    }
+    if (ctx.forcar) return /\b(todos|todas|os dois|as duas|ambos|tudo)\b/.test(t) ? so(base) : null;
+    /* 2) "esse lembrete": o que estava em foco (a tarefa da pergunta, a última mexida) */
+    const foco = (ctx.foco || []).map((f) => todos.find((x) => x.tipo === f.tipo && x.id === f.id)).filter(Boolean);
+    if (foco.length) return so(foco);
+    /* 3) o que foi falado por último na conversa */
+    for (const r of ctx.recentes || []) { const x = acharPorNome(limpo(r), todos.filter((y) => y.temAviso)); if (x.length === 1) return so(x); }
+    /* 4) só existe um lembrete ativo */
+    const ativos = todos.filter((x) => x.temAviso);
+    if (ativos.length === 1) return so(ativos);
+    return { acao: "tirar_lembrete", alvos: [], candidatos: ativos.slice(0, 6).map((x) => ({ tipo: x.tipo, id: x.id, titulo: x.titulo })) };
+  };
+  /* corrige a tarefa que a IA montou pelo que ele disse (repetição, horário e lembrete) */
+  C.ajustarTarefa = function (texto, tarefa, edicao) {
+    if (!texto || !tarefa) return tarefa;
+    const t = limpo(texto);
+    const rep = C.repeticao(texto);
+    if (rep) {
+      if (rep.repetir === "semanal" && !rep.dias.length && tarefa.repetir === "semanal" && Array.isArray(tarefa.dias) && tarefa.dias.length) { /* "toda semana" e a IA já pôs os dias */ }
+      else { tarefa.repetir = rep.repetir; tarefa.dias = rep.dias; }
+    }
+    const hs = C.horasTarefa(texto);
+    const temHoras = (Array.isArray(tarefa.horas) && tarefa.horas.length) || tarefa.hora;
+    if (hs.length && !temHoras) tarefa.horas = hs;
+    if (hs.length && temHoras && Array.isArray(tarefa.horas) && hs.length >= tarefa.horas.length && tarefa.horas.some((h) => !hs.includes(h)) && !/\bantes\b/.test(t)) tarefa.horas = hs;
+    if (NAO_QUERO.test(t) || C.pedeTirarLembrete(texto)) tarefa.lembrete = -1;
+    else if (NOME_AVISO.test(t) && !/\bantes\b|\bna hora\b|\bno horario\b|\bdaqui\b|\ba cada\b/.test(t) && (tarefa.lembrete == null || tarefa.lembrete === -1 || (Array.isArray(tarefa.lembrete) && !tarefa.lembrete.length))) tarefa.lembrete = [0]; // "coloca lembrete às 7h" = toca às 7h
+    if (edicao && rep && !("prazo" in tarefa) && rep.repetir) tarefa.prazo = J.agora().data;
+    return tarefa;
   };
 
   C.local = function (texto, pendente) {

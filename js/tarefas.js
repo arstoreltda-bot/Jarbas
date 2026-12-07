@@ -239,6 +239,13 @@
     if (t.repetir) return (d === "hoje" || d === "amanhã" ? d + ", " : "a próxima " + d + ", ") + T.rotuloRepetir(t) + (hs ? " às " + hs : "");
     return d + (hs ? " às " + hs : "");
   };
+  /* para falar: "de segunda a sexta às 7h (a próxima amanhã)" */
+  T.rotuloFala = function (t) {
+    if (!t.prazo) return "";
+    const hs = T.rotuloHoras(t), d = rotuloDia(t.prazo);
+    if (!t.repetir) return d + (hs ? " às " + hs : "");
+    return T.rotuloRepetir(t) + (hs ? " às " + hs : "") + ` (a próxima ${d === "hoje" || d === "amanhã" ? d : "em " + d})`;
+  };
   T.textoItem = function (t) {
     if (!t.qtd) return t.titulo;
     if (/^[\d.,½]+$/.test(t.qtd)) return `${t.titulo} (${t.qtd})`;
