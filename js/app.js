@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.11.0";
+  const VERSAO = "1.11.1";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -1004,7 +1004,7 @@
   function renderAjustes() {
     const raiz = $("ajustes"); const tem = G.temChave();
     const cerebro = el("div", { class: "grupo" },
-      linha("Google Gemini", tem ? "Modelo: " + G.modelo() : "Sem chave: só agenda básica por texto", el("span", { class: "pilula" + (tem ? "" : " nao"), text: tem ? "Conectado" : "Desligado" })),
+      linha("Google Gemini", tem ? "Modelo: " + G.modelo() + (() => { const m = J.store.get("gemini.medida", null); return m ? " · última resposta: " + (m.total / 1000).toFixed(1).replace(".", ",") + " s (" + m.modelo + ")" : ""; })() : "Sem chave: só agenda básica por texto", el("span", { class: "pilula" + (tem ? "" : " nao"), text: tem ? "Conectado" : "Desligado" })),
       linha(tem ? "Trocar a chave" : "Configurar a chave grátis", "Passo a passo no Google AI Studio", el("button", { class: "btn", type: "button", text: tem ? "Trocar" : "Configurar", onclick: () => mostrarInicio("chave") })));
 
     const vozes = V.vozesOrdenadas();
