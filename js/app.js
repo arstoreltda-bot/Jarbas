@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.10.3";
+  const VERSAO = "1.11.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -722,9 +722,9 @@
     if (ocupado) return; ocupado = true;
     $("sugestoes").hidden = true;
     marcarSaudacao();
-    const porVoz = !!ent.audio;
+    const porVoz = !!ent.audio || !!ent.voz; // voz: já transcrita pelo iPhone
     let minha = null;
-    if (ent.texto) { minha = bolha("eu", ent.texto); historico.push({ de: "eu", texto: ent.texto, t: Date.now() }); salvarHist(); }
+    if (ent.texto) { minha = bolha("eu", ent.texto, ent.voz ? "voz" : undefined); historico.push(Object.assign({ de: "eu", texto: ent.texto, t: Date.now() }, ent.voz ? { voz: true } : {})); salvarHist(); }
     else minha = bolha("eu", "Áudio…", "voz carregando");
     estado("pensando");
     const pens = digitando();
@@ -757,7 +757,8 @@
       }
     }
     pens.remove(); estado();
-    if (porVoz) {
+    if (porVoz && ent.voz && !r.transcricao) r.transcricao = ent.texto; // transcrito pelo iPhone
+    if (porVoz && ent.audio) {
       const tr = String(r.transcricao || "").trim();
       if (!tr || r.acao === "naoentendi") { minha.remove(); r.acao = "naoentendi"; }
       else { minha.textContent = tr; minha.classList.remove("carregando"); historico.push({ de: "eu", texto: tr, t: Date.now(), voz: true }); salvarHist(); }
@@ -791,6 +792,7 @@
     }
     if (ocupado) return;
     V.destravar(); V.calar();
+    if (usarOuvidoIphone()) return ouvirPeloIphone({ auto, nova });
     if (!G.temChave()) { if (!auto) { await dizer("Para eu ouvir sua voz, preciso da minha chave do Google, senhor. Vamos configurá-la?"); mostrarInicio("chave"); } return; }
     if (!V.microfoneDisponivel()) { if (!auto) dizer("Este navegador não me deixa usar o microfone, senhor. Abra o Jarbas pelo ícone na tela de início."); return; }
     const ov = $("escuta"), orbeG = $("escuta-orbe"), txt = $("escuta-txt");
@@ -821,6 +823,41 @@
     V.som("fim");
     processar({ audio: res.wav, duracao: res.duracao });
   }
+  /* ----- ouvir pelo próprio iPhone: transcreve sem a IA; o app resolve sozinho o que der e só manda texto ao Gemini -----
+     Se o iPhone não deixar, volta a gravar o áudio para o Gemini (e não tenta de novo por 12 h). */
+  function usarOuvidoIphone() {
+    return J.store.get("voz.ouvirIphone", true) && V.iphoneOuveDisponivel() && Date.now() - J.store.get("voz.ouvirIphoneFalhou", 0) > 12 * 3600000;
+  }
+  async function ouvirPeloIphone({ auto = false, nova = false } = {}) {
+    const ov = $("escuta"), orbeG = $("escuta-orbe"), txt = $("escuta-txt");
+    const inicial = auto ? "Pode responder, senhor…" : "Ouvindo, senhor…";
+    txt.textContent = inicial;
+    ov.hidden = false; estado("ouvindo"); orbeG.classList.add("pulsando");
+    if (!auto && !nova) { V.som("ouvir"); await J.sleep(160); }
+    const fechar = () => { ov.hidden = true; orbeG.classList.remove("pulsando"); orbeG.style.transform = ""; estado(); };
+    let res;
+    try {
+      escuta = await V.ouvirIphone({
+        esperaInicial: auto ? 6000 : 20000,
+        silencio: auto ? 2200 : Infinity,
+        maximo: auto ? 60000 : 300000,
+        onTexto: (t) => { txt.textContent = t ? "“" + (t.length > 140 ? "…" + t.slice(-140) : t) + "”" : inicial; },
+      });
+      res = await escuta.pronto;
+    } catch (e) {
+      escuta = null; fechar();
+      console.warn("Jarbas: ouvido do iPhone falhou, usando o Gemini", e && e.message);
+      J.store.set("voz.ouvirIphoneFalhou", Date.now());
+      if (e && e.message === "not-allowed" && !G.temChave()) { if (!auto) dizer("Preciso da permissão do microfone e do reconhecimento de fala, senhor. Toque no microfone de novo e escolha Permitir."); return; }
+      return ouvir({ auto, nova: true });
+    }
+    escuta = null; fechar();
+    if (!res) return; // cancelado
+    if (!res.falou) { if (!auto) dizer("Não ouvi nada, senhor. Toque no microfone e fale de novo, por favor.", { guardar: false }); return; }
+    V.som("fim");
+    processar({ texto: res.texto, voz: true });
+  }
+
   /* conversa contínua: depois de uma pergunta do Jarbas, o microfone abre sozinho */
   function ouvirDeNovo() { if (interrompeu) return; if (J.store.get("voz.continua", true) && V.ligada() && document.visibilityState === "visible") setTimeout(() => ouvir({ auto: true }), 250); }
   $("escuta-orbe").onclick = () => escuta && escuta.parar();
@@ -979,6 +1016,7 @@
         : linha("Voz do iPhone", vozes.length ? null : "Nenhuma voz em português encontrada", selecao([["", "Automática"]].concat(vozes.map((v) => [v.name, v.name + (V.masculina(v) ? " ♂" : "")])), V.vozIphone(), (v) => { J.store.set("voz.iphone", v); testarVoz(); }, "Voz do iPhone")),
       premium ? null : linha("Jeito de falar", null, selecao([["ia", "Assistente de IA"], ["natural", "Natural"], ["grave", "Grave e calmo"]], J.store.get("voz.estilo", "ia"), (v) => { J.store.set("voz.estilo", v); testarVoz(); }, "Jeito de falar")),
       linha("Ouvir um exemplo", null, el("button", { class: "btn", type: "button", text: "Ouvir", onclick: testarVoz })),
+      V.iphoneOuveDisponivel() ? linha("Ouvir pelo iPhone", "Entendo sua fala pelo próprio iPhone, sem gastar a IA. Desligado, o áudio vai para o Gemini", interruptor(J.store.get("voz.ouvirIphone", true), (v) => { J.store.set("voz.ouvirIphone", v); J.store.del("voz.ouvirIphoneFalhou"); }, "Ouvir pelo iPhone")) : null,
       linha("Conversa contínua", "Quando eu fizer uma pergunta, o microfone abre sozinho", interruptor(J.store.get("voz.continua", true), (v) => J.store.set("voz.continua", v), "Conversa contínua")));
 
     const AV = J.avisos, avOn = AV.ativo();

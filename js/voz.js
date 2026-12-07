@@ -65,6 +65,59 @@
   V.soltarMicrofone = soltarMicrofone;
   document.addEventListener("visibilitychange", () => { if (document.hidden && !gravando) soltarMicrofone(); });
 
+  /* ---------- Ouvir pelo próprio iPhone (reconhecimento de voz da Apple, sem gastar a IA) ----------
+     Resolve com {texto, falou}. Se o aparelho não deixar (erro de permissão/serviço), rejeita com Error(código)
+     e o app volta a gravar o áudio para o Gemini. */
+  const Reconhecedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  V.iphoneOuveDisponivel = () => !!Reconhecedor;
+  V.ouvirIphone = function (opcoes = {}) {
+    if (!Reconhecedor) return Promise.reject(new Error("indisponivel"));
+    V.calar();
+    soltarMicrofone(); // o reconhecimento da Apple precisa do microfone livre
+    const { esperaInicial = 20000, silencio = Infinity, maximo = 300000, onTexto, onFala } = opcoes;
+    const rec = new Reconhecedor();
+    rec.lang = "pt-BR"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+    let texto = "", parcial = "", falou = false, cancelado = false, comecou = false, fim, falhou, tSil, tIni, tMax;
+    const limpar = () => { clearTimeout(tSil); clearTimeout(tIni); clearTimeout(tMax); };
+    const pronto = new Promise((ok, erro) => { fim = ok; falhou = erro; });
+    rec.onstart = () => { comecou = true; };
+    rec.onresult = (ev) => {
+      /* refaz o texto com todos os resultados (o Safari às vezes repete trechos no modo contínuo) */
+      let finais = [], inter = "";
+      for (let i = 0; i < ev.results.length; i++) {
+        const t = String(ev.results[i][0].transcript || "").trim(); if (!t) continue;
+        if (ev.results[i].isFinal) { if (finais[finais.length - 1] !== t) finais.push(t); } else inter += (inter ? " " : "") + t;
+      }
+      texto = finais.join(" "); parcial = inter;
+      const tudo = (texto + " " + parcial).trim();
+      if (tudo && !falou) { falou = true; clearTimeout(tIni); onFala && onFala(); }
+      onTexto && onTexto(tudo);
+      if (silencio !== Infinity) { clearTimeout(tSil); tSil = setTimeout(() => { try { rec.stop(); } catch (e) {} }, silencio); }
+    };
+    rec.onerror = (ev) => {
+      const c = ev.error || "erro";
+      if (c === "no-speech" || c === "aborted") return; // termina normal em onend
+      limpar(); cancelado = true;
+      const parcialAteAqui = (texto + " " + parcial).replace(/\s+/g, " ").trim();
+      if (parcialAteAqui) { fim({ texto: parcialAteAqui, falou: true }); try { rec.abort(); } catch (e) {} return; } // falhou no meio: usa o que já entendeu
+      falhou(new Error(c === "not-allowed" && !comecou ? "not-allowed" : c));
+    };
+    rec.onend = () => {
+      limpar();
+      if (cancelado) return fim(null);
+      const final = (texto + " " + parcial).replace(/\s+/g, " ").trim();
+      fim({ texto: final, falou: !!final });
+    };
+    try { rec.start(); } catch (e) { return Promise.reject(new Error("indisponivel")); }
+    tIni = setTimeout(() => { if (!falou) try { rec.stop(); } catch (e) {} }, esperaInicial);
+    tMax = setTimeout(() => { try { rec.stop(); } catch (e) {} }, maximo);
+    return Promise.resolve({
+      pronto,
+      parar() { try { rec.stop(); } catch (e) {} },
+      cancelar() { cancelado = true; limpar(); try { rec.abort(); } catch (e) {} fim(null); },
+    });
+  };
+
   /* Grava até o senhor parar de falar (silêncio) ou tocar de novo.
      opcoes: {onNivel(0..1), onFala()} -> retorna controlador {parar(), cancelar(), pronto: Promise<{wav, duracao, falou}>} */
   V.ouvir = async function (opcoes = {}) {
