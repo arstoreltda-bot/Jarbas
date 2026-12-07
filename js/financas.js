@@ -347,6 +347,49 @@
     return { mes: ant, sobra: r.saldo, gasto: r.gasto, livre: r.livre, guardou };
   };
 
+  /* ================= alertas de gastos =================
+     Depois de cada gasto do mês atual: avisa uma vez por nível (50%, 75%, 90%, acabou, excesso 110/125/150%),
+     uma vez por dia se o dia passou muito do ideal, e no máximo uma vez por semana sobre o ritmo. */
+  const NIVEIS = [50, 75, 90, 100, 110, 125, 150];
+  F.alertasLigados = () => F.cfg().alertas !== false;
+  F.checarAlerta = function (mes) {
+    mes = mes || F.mesAtual();
+    if (!F.alertasLigados() || mes !== F.mesAtual()) return null;
+    const rs = F.resumo(mes); if (!rs.atual || !(rs.livre > 0)) return null;
+    const todos = J.store.get("fin.alertas", {}) || {}, st = todos[mes] || { niveis: [] }, hoje = J.agora().data;
+    const salvar = () => { todos[mes] = st; Object.keys(todos).filter((m) => m < F.addMes(mes, -2)).forEach((m) => delete todos[m]); J.store.set("fin.alertas", todos); };
+    const usado = (rs.gasto / rs.livre) * 100;
+    const novo = NIVEIS.filter((n) => usado >= n && !st.niveis.includes(n)).pop();
+    const ateTxt = fmtD(rs.per.ate), dTxt = `${rs.diasRest} dia${rs.diasRest > 1 ? "s" : ""}`;
+    let a = null;
+    if (novo != null) {
+      st.niveis = NIVEIS.filter((n) => n <= novo || st.niveis.includes(n)); st.diaEm = hoje; st.ritmoEm = hoje; // um aviso por vez: o do dia e o do ritmo não vêm junto
+      const adiantado = rs.diasPassados / rs.diasTotal < novo / 100 - 0.1;
+      if (novo === 50) a = { nivel: 1, titulo: "Metade do dinheiro livre já foi", texto: `Senhor, metade do dinheiro livre de ${F.nomeMes(mes).toLowerCase()} já foi${adiantado ? `, e ainda estamos em ${pct(rs.diasPassados, rs.diasTotal)}% do mês` : ""}. Restam ${F.brl(rs.saldo)} para ${dTxt}, cerca de ${F.brl(rs.porDia)} por dia.` };
+      else if (novo === 75) a = { nivel: 2, titulo: "75% do dinheiro livre já foi", texto: `Atenção, senhor: três quartos do dinheiro livre do mês já foram. Restam ${F.brl(rs.saldo)} até ${ateTxt}, cerca de ${F.brl(rs.porDia)} por dia.${adiantado ? " O ritmo está acima do ideal; vale segurar um pouco o lazer." : ""}` };
+      else if (novo === 90) a = { nivel: 3, titulo: "O dinheiro livre está acabando", texto: `Senhor, o dinheiro livre está quase no fim: restam só ${F.brl(rs.saldo)} para ${dTxt}, até ${ateTxt}. Sugiro deixar para depois o que não for essencial.` };
+      else if (novo === 100) a = { nivel: 4, titulo: "O dinheiro livre do mês acabou", texto: `Senhor, o dinheiro livre de ${F.nomeMes(mes).toLowerCase()} acabou${rs.saldo < 0 ? `, e já passou ${F.brl(-rs.saldo)}` : ""}. Daqui para frente, cada gasto sai das contas ou da poupança. Faltam ${dTxt} para o salário.` };
+      else a = { nivel: 5, titulo: "Excesso de gastos", texto: `Alerta de excesso, senhor: os gastos do mês já estão ${F.brl(-rs.saldo)} acima do limite, ${Math.round(usado - 100)}% a mais do que havia para gastar. Recomendo parar os gastos de lazer até ${ateTxt}; se precisar, posso mostrar onde o dinheiro foi.` };
+    } else if (rs.gastoHoje > 0 && rs.saldo > 0) {
+      const ideal = r2(rs.hojePode + rs.gastoHoje);
+      if (ideal > 0 && rs.gastoHoje >= Math.max(ideal * 2, ideal + 20) && st.diaEm !== hoje) {
+        st.diaEm = hoje;
+        a = { nivel: 1, titulo: "Gasto alto hoje", texto: `Senhor, hoje os gastos já somam ${F.brl(rs.gastoHoje)}, ${rs.gastoHoje >= ideal * 3 ? "bem mais que o" : "mais que o dobro do"} ideal do dia (${F.brl(ideal)}). Para compensar, os próximos dias ficam com cerca de ${F.brl(rs.porDia)} cada.` };
+      } else if (usado < 75 && rs.previsto != null && rs.previsto < 0 && rs.ritmo > 0.15 && (!st.ritmoEm || dias(st.ritmoEm, hoje) > 7)) {
+        st.ritmoEm = hoje;
+        a = { nivel: 1, titulo: "Ritmo de gastos acima do ideal", texto: `Senhor, no ritmo atual o mês fecharia ${F.brl(-rs.previsto)} no vermelho. Para fechar no azul, o ideal é até ${F.brl(rs.porDia)} por dia até ${ateTxt}.` };
+      }
+    }
+    if (!a) return null;
+    salvar();
+    a.tom = a.nivel >= 4 ? "neg" : a.nivel >= 2 ? "alerta" : "info";
+    /* no celular (ntfy): os importantes, para ficar na central de notificações */
+    if (a.nivel >= 3 && J.avisos && J.avisos.ativo && J.avisos.ativo()) J.avisos.publicar({ titulo: "Jarbas · " + a.titulo, texto: a.texto, prioridade: a.nivel >= 4 ? 5 : 4 }).catch(() => {});
+    return a;
+  };
+  /* gasto lançado pela tela: o Jarbas mostra o aviso e fala */
+  function alertaDaTela() { const a = F.checarAlerta(); if (a && J.ui && J.ui.alertaFin) J.ui.alertaFin(a, true); }
+
   /* ================= avisos de contas (app ntfy, às 9h do vencimento) ================= */
   const seqConta = (mes, id) => `fin-${mes}-${id}`.replace(/[^\w-]/g, "");
   F.agendarContas = async function () {
@@ -508,7 +551,9 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         else if (feitos.length) partes.push(`Anotei ${feitos.length} lançamentos, senhor: ${feitos.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}. Total de ${F.brl(soma(feitos))}.`);
         if (pagas.length) partes.push(`${feitos.length ? "E marquei" : "Pronto, senhor. Marquei"} como paga${pagas.length > 1 ? "s" : ""} a conta fixa ${pagas.map((c) => `${c.nome} (${F.brl(c.valor)})`).join(" e ")}.`);
         if (recebidos.length) partes.push(`${feitos.length || pagas.length ? "E" : "Pronto, senhor:"} ${recebidos.map((o) => `${o.x.nome} pagou ${F.brl(o.l.valor)}`).join("; ")}. Já entrou no mês.`);
-        return dizer(partes.join(" ") + fraseSaldo(F.resumo(mes)));
+        const al = feitos.some((l) => l.tipo === "despesa") ? F.checarAlerta() : null;
+        if (al && J.ui && J.ui.alertaFin) J.ui.alertaFin(al, false);
+        return dizer(partes.join(" ") + (al ? " " + al.texto : fraseSaldo(F.resumo(mes))));
       }
       case "conta_paga": {
         const nome = (r.conta && r.conta.nome) || r.nome || "";
@@ -874,7 +919,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!(v > 0)) { valor.focus(); J.ui.toast("Digite o valor, senhor"); return; }
       const outroMes = mesSel === F.mesAtual() ? {} : { data: F.periodo(mesSel).de, mes: mesSel };
       const l = F.lancar(Object.assign({ valor: v, descricao: desc.value }, outroMes));
-      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`);
+      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`); alertaDaTela();
     } }, valor, desc, el("button", { class: "mais", type: "submit", "aria-label": "Lançar gasto", html: ICO.mais }));
   }
   /* para onde vai a renda: a conta da planilha em uma barra */
@@ -1049,6 +1094,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const linha = (rot, sub, dir) => el("div", { class: "linha" }, el("div", { class: "rot" }, rot, sub ? el("small", { text: sub }) : null), dir);
     return secao("Ajustes das finanças", el("div", { class: "grupo" },
       linha("Dia do salário", "O mês financeiro começa nesse dia", sel),
+      linha("Alertas de gastos", "Aviso quando o dinheiro livre chegar a 50%, 75%, 90%, acabar ou passar do limite", (() => { const b = el("button", { class: "btn", type: "button", text: F.alertasLigados() ? "Ligados" : "Desligados", onclick: () => { const c = F.cfg(); c.alertas = !F.alertasLigados(); F.salvarCfg(c); J.ui.toast(c.alertas ? "Alertas ligados" : "Alertas desligados"); } }); return b; })()),
       linha("Usar como padrão", "Os próximos meses começam com a renda e as contas deste mês", el("button", { class: "btn", type: "button", text: "Usar", onclick: () => { F.usarComoPadrao(mesSel); J.ui.toast("Padrão salvo"); } })),
       linha("Importar planilha", "Arquivo .xlsx (Excel ou Numbers exportado)", el("button", { class: "btn", type: "button", text: "Escolher", onclick: escolherArquivo })), seletorArquivo()));
   }
@@ -1137,6 +1183,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const novo = { tipo: tipo.value, valor: v, descricao: desc.value, categoria: tipo.value === "receita" ? "" : cat.value, data: data.value };
       if (!editando && mesSel && mesSel !== F.mesDe(data.value) && data.value >= per.de && data.value <= per.ate) novo.mes = mesSel;
       if (editando) F.alterar(l.id, novo); else F.lancar(novo);
+      if (novo.tipo === "despesa") setTimeout(alertaDaTela, 300);
       J.ui.fecharFolha(); J.ui.toast(editando ? "Alterado" : "Lançado");
     };
     J.ui.abrirFolha(editando ? "Lançamento" : "Novo lançamento", f);
