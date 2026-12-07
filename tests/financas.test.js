@@ -110,6 +110,22 @@ const io = { dizer: async (t) => { falado.push(t); }, porVoz: false, ouvirDeNovo
   caso("só este mês: padrão não muda", () => igual([F.plano("2026-12").cartao.valor, F.cfg().cartao], [700, 500]));
   hoje = "2026-12-10";
   caso("dias seguidos sem gastar", () => { /* 08, 09 e hoje sem nada */ assert.ok(F.insights("2026-12").some((i) => /^3 dias seguidos sem gastos/.test(i.texto))); });
+  /* ---------- alertas de gastos ---------- */
+  hoje = "2027-01-10";
+  J.store.set("fin.meses", Object.assign(J.store.get("fin.meses"), { "2027-01": { rendas: [{ id: "r", nome: "Salário", valor: 1100 }], fixas: [], cartao: { valor: 0, pago: false }, poupanca: { valor: 100, pago: false } } }));
+  /* livre = 1000; mês 05/01 a 04/02 (31 dias), hoje é o 6º dia */
+  const gastar = (v) => { F.lancar({ valor: v, descricao: "Teste", data: hoje }); return F.checarAlerta(); };
+  caso("até 50% não avisa (gasto normal)", () => igual(gastar(60), null));
+  caso("gasto alto no dia avisa uma vez", () => { const a = gastar(100); assert.match(a.titulo, /Gasto alto hoje/); igual(gastar(1), null); });
+  hoje = "2027-01-11";
+  caso("50%", () => { const a = gastar(340); igual([a.titulo, a.tom], ["Metade do dinheiro livre já foi", "info"]); assert.match(a.texto, /ainda estamos em \d+% do mês/); });
+  caso("não repete o mesmo nível", () => igual(gastar(1), null));
+  caso("pula direto para 90% sem avisar 75% depois", () => { const a = gastar(400); igual(a.titulo, "O dinheiro livre está acabando"); hoje = "2027-01-12"; igual(gastar(5), null); });
+  caso("acabou", () => { const a = gastar(100); igual([a.titulo, a.tom], ["O dinheiro livre do mês acabou", "neg"]); });
+  caso("excesso", () => { const a = gastar(150); igual(a.titulo, "Excesso de gastos"); assert.match(a.texto, /acima do limite/); });
+  caso("alertas desligados", () => { const c = F.cfg(); c.alertas = false; J.store.set("fin.config", c); igual(gastar(500), null); c.alertas = true; J.store.set("fin.config", c); });
+  await F.executar(R("gastei 200 no mercado"), io);
+  caso("voz: alerta no lugar do saldo", () => assert.match(falado.pop(), /Anotado, senhor: Mercado, R\$\s200,00\. Alerta de excesso, senhor/));
   console.log(`${ok} ok, ${falhas} falha(s)`);
   if (falhas) process.exitCode = 1;
 })();
