@@ -44,6 +44,7 @@ caso("como vou fechar o mês", () => igual(R("como vou fechar o mês?").filtro.f
 caso("quanto já guardei", () => igual(R("quanto eu já guardei?").filtro.foco, "guardado"));
 caso("como estão minhas finanças", () => igual(R("como estão minhas finanças?").filtro.foco, "resumo"));
 caso("como foi o mês passado", () => igual(R("como foi o mês passado?").filtro, { foco: "resumo", mes: "2026-11" }));
+caso("quanto falta pagar", () => igual(R("quanto falta pagar?").filtro.foco, "contas"));
 caso("quem me deve", () => igual(R("quem me deve?").filtro.foco, "receber"));
 
 /* ---------- um mês inventado ---------- */
@@ -86,6 +87,27 @@ const io = { dizer: async (t) => { falado.push(t); }, porVoz: false, ouvirDeNovo
   caso("poupança guardada soma no cofrinho", () => { F.marcarPaga("2026-12", "poupanca", true); igual(F.saldoPoupanca(), 250); });
   caso("ajuste do saldo real", () => { const c = F.cfg(); c.poupancaAjuste = 50; J.store.set("fin.config", c); igual(F.saldoPoupanca(), 300); });
   caso("resposta do guardado", () => assert.match(F.responder({ foco: "guardado" }), /^O senhor tem R\$\s520,00 guardados/));
+  /* ---------- todo mês novo já vem preenchido; mudanças valem daqui para frente ---------- */
+  J.store.set("fin.config", Object.assign(F.cfg(), { rendas: [{ nome: "Salário", valor: 3000 }], fixas: [{ nome: "Internet", valor: 100, dia: 10 }, { nome: "Seguro da moto", valor: 150, dia: 8 }, { nome: "Celular", valor: 80, dia: 0 }], cartao: 500, poupanca: 250 }));
+  caso("janeiro (ainda não começou) mostra a prévia sem gravar", () => { const r = F.resumo("2027-01"); igual([r.renda, r.fixas, r.cartao, r.poupanca, !!F.plano("2027-01", false)], [3000, 330, 500, 250, false]); });
+  J.store.set("fin.meses", Object.assign(J.store.get("fin.meses"), { "2026-12": Object.assign(J.store.get("fin.meses")["2026-12"], { fixas: J.store.get("fin.meses")["2026-12"].fixas.concat([{ id: "f3", nome: "Celular", valor: 80, pago: true }]) }) }));
+  caso("frase: conta do celular aumentou", () => igual(R("a conta do celular aumentou para 90"), { acao: "conta_alterar", conta: { nome: "celular", valor: 90 } }));
+  caso("frase: salário agora é", () => igual(R("meu salário agora é 3100").acao, "conta_alterar"));
+  caso("frase: fatura veio", () => igual(R("a fatura do cartão veio 650,40"), { acao: "conta_alterar", conta: { nome: "fatura do cartão", valor: 650.4 } }));
+  caso("frase: conta que não existe vai para a IA", () => igual(R("a conta da academia aumentou para 90"), null));
+  await F.executar(R("a conta do celular aumentou para 90"), io);
+  caso("muda neste mês e mantém pago", () => { const f = F.plano("2026-12").fixas.find((x) => x.nome === "Celular"); igual([f.valor, f.pago], [90, true]); assert.match(falado.pop(), /passou de R\$\s80,00 para R\$\s90,00, neste mês e nos próximos/); });
+  caso("padrão atualizado", () => igual(F.cfg().fixas.find((x) => x.nome === "Celular").valor, 90));
+  hoje = "2027-01-05";
+  caso("no dia 5 o mês novo abre preenchido com o valor novo", () => { const p = F.plano(F.mesAtual(), true); igual([F.mesAtual(), p.fixas.find((x) => x.nome === "Celular").valor, p.fixas.every((x) => !x.pago), p.cartao.valor, p.poupanca.valor, p.rendas[0].valor], ["2027-01", 90, true, 500, 250, 3000]); });
+  hoje = "2026-12-07";
+  J.store.set("fin.meses", Object.assign(J.store.get("fin.meses"), { "2027-02": { rendas: [], fixas: [{ id: "x", nome: "Celular", valor: 90, pago: false }], cartao: { valor: 500, pago: false }, poupanca: { valor: 250, pago: false } } }));
+  await F.executar({ acao: "conta_alterar", conta: { nome: "Celular", valor: 95 } }, io);
+  caso("meses seguintes já abertos também mudam", () => igual(["2027-01", "2027-02"].map((m) => F.plano(m).fixas.find((x) => x.nome === "Celular").valor), [95, 95]));
+  await F.executar({ acao: "conta_alterar", conta: { nome: "Streaming", valor: 30, nova: true } }, io);
+  caso("conta nova pela IA", () => igual([F.plano("2026-12").fixas.some((x) => x.nome === "Streaming"), F.cfg().fixas.some((x) => x.nome === "Streaming")], [true, true]));
+  F.definirItem("2026-12", { qual: "cartao", valor: 700 }, false);
+  caso("só este mês: padrão não muda", () => igual([F.plano("2026-12").cartao.valor, F.cfg().cartao], [700, 500]));
   hoje = "2026-12-10";
   caso("dias seguidos sem gastar", () => { /* 08, 09 e hoje sem nada */ assert.ok(F.insights("2026-12").some((i) => /^3 dias seguidos sem gastos/.test(i.texto))); });
   console.log(`${ok} ok, ${falhas} falha(s)`);

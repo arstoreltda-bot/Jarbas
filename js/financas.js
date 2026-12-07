@@ -106,12 +106,55 @@
     const c = F.cfg(); if (!c.rendas.length && !c.fixas.length && !c.cartao && !c.poupanca) return null;
     ms[mes] = doModelo(c); salvarMeses(ms); return ms[mes];
   };
+  /* mês que ainda não começou: mostra como vai abrir (com o padrão de agora), sem gravar */
+  const previa = () => { const c = F.cfg(); return c.rendas.length || c.fixas.length || c.cartao || c.poupanca ? Object.assign(doModelo(c), { previa: true }) : null; };
   F.alterarPlano = function (mes, fn) { const ms = meses(); const p = ms[mes] || doModelo(F.cfg()); fn(p); ms[mes] = p; salvarMeses(ms); F.mudou(); return p; };
   F.usarComoPadrao = function (mes) {
     const p = F.plano(mes, false); if (!p) return;
     const c = F.cfg();
     c.rendas = p.rendas.map((x) => ({ nome: x.nome, valor: x.valor })); c.fixas = p.fixas.map((x) => ({ nome: x.nome, valor: x.valor, dia: x.dia || 0 }));
     c.cartao = p.cartao.valor; c.poupanca = p.poupanca.valor; F.salvarCfg(c);
+  };
+
+  /* muda um item do plano neste mês e, se "sempre", também no padrão e nos meses seguintes já abertos.
+     o = { qual:"fixas"|"rendas"|"cartao"|"poupanca", nomeAnt, nome, valor, dia, remover } */
+  F.definirItem = function (mes, o, sempre) {
+    const ehLista = o.qual === "fixas" || o.qual === "rendas";
+    const aplicar = (pl, criarSeFalta) => {
+      if (!ehLista) { pl[o.qual].valor = r2(o.valor); return; }
+      const ls = pl[o.qual], i = ls.findIndex((y) => (o.id && y.id === o.id) || sa(y.nome) === sa(o.nomeAnt || o.nome));
+      if (o.remover) { if (i >= 0) ls.splice(i, 1); return; }
+      const extra = o.qual === "fixas" && o.dia != null ? { dia: o.dia } : {};
+      if (i >= 0) Object.assign(ls[i], { nome: o.nome || ls[i].nome, valor: o.valor != null ? r2(o.valor) : ls[i].valor }, extra);
+      else if (criarSeFalta) ls.push(Object.assign({ id: J.uid(), nome: o.nome, valor: r2(o.valor) }, o.qual === "fixas" ? { pago: false, dia: o.dia || 0 } : {}));
+    };
+    const ms = meses();
+    if (!ms[mes]) ms[mes] = doModelo(F.cfg());
+    aplicar(ms[mes], true);
+    if (sempre) {
+      Object.keys(ms).filter((m) => m > mes).forEach((m) => aplicar(ms[m], true));
+      const c = F.cfg();
+      if (!ehLista) c[o.qual] = r2(o.valor);
+      else {
+        const ls = c[o.qual] = (c[o.qual] || []).slice(), i = ls.findIndex((y) => sa(y.nome) === sa(o.nomeAnt || o.nome));
+        if (o.remover) { if (i >= 0) ls.splice(i, 1); }
+        else { const base = i >= 0 ? ls[i] : {}; const n = { nome: o.nome || base.nome, valor: o.valor != null ? r2(o.valor) : base.valor }; if (o.qual === "fixas") n.dia = o.dia != null ? o.dia : base.dia || 0; if (i >= 0) ls[i] = n; else ls.push(n); }
+      }
+      J.store.set("fin.config", c);
+    }
+    salvarMeses(ms); F.mudou();
+    return ms[mes];
+  };
+  /* acha conta fixa ou renda pelo nome dito (para "a conta da claro foi para 90", "meu salário agora é 2100") */
+  F.acharItem = function (mes, nome) {
+    const n = sa(nome);
+    if (/cartao|fatura do cartao/.test(n)) return { qual: "cartao", nome: "Fatura do cartão" };
+    if (/^(a |o )?(poupanca|guardar por mes)/.test(n)) return { qual: "poupanca", nome: "Poupança" };
+    const c = F.acharConta(mes, nome);
+    if (c && c.id !== "cartao" && c.id !== "poupanca") return { qual: "fixas", id: c.id, nome: c.nome, valor: c.valor };
+    const p = F.plano(mes, false) || doModelo(F.cfg());
+    const r = p.rendas.find((x) => sa(x.nome) === n.replace(/^(o |meu |minha |a )/, "") || n.includes(sa(x.nome)));
+    return r ? { qual: "rendas", id: r.id, nome: r.nome, valor: r.valor } : null;
   };
 
   /* ================= lançamentos ================= */
@@ -137,7 +180,7 @@
 
   /* ================= o mês em números ================= */
   F.resumo = function (mes) {
-    const p = F.plano(mes, false);
+    const p = F.plano(mes, false) || (mes > F.mesAtual() ? previa() : null);
     const ls = F.doMes(mes);
     const desp = ls.filter((l) => l.tipo === "despesa"), rec = ls.filter((l) => l.tipo === "receita");
     const rendaPlano = p ? soma(p.rendas) : 0, receitas = soma(rec), renda = r2(rendaPlano + receitas);
@@ -159,9 +202,11 @@
     const ritmo = livre > 0 && atual ? (gasto / livre) - (diasPassados / diasTotal) : 0; // >0 = gastando mais rápido que o mês
     const aPagar = p ? p.fixas.filter((x) => !x.pago && x.valor > 0).map((x) => Object.assign({}, x, { vence: x.dia ? venceEm(mes, x.dia) : "" }))
       .concat(!p.cartao.pago && p.cartao.valor > 0 ? [{ id: "cartao", nome: "Fatura do cartão", valor: p.cartao.valor }] : [], !p.poupanca.pago && p.poupanca.valor > 0 ? [{ id: "poupanca", nome: "Guardar na poupança", valor: p.poupanca.valor }] : []) : [];
+    const totalContas = r2(fixas + cartao + poupanca), faltaPagar = soma(aPagar), jaPago = r2(totalContas - faltaPagar);
+    const nContas = p ? p.fixas.filter((x) => x.valor > 0).length + (cartao > 0 ? 1 : 0) + (poupanca > 0 ? 1 : 0) : 0;
     const porCat = {}; desp.forEach((l) => { porCat[l.categoria] = r2((porCat[l.categoria] || 0) + l.valor); });
     return { mes, plano: p, lancs: ls, desp, rec, rendaPlano, receitas, renda, fixas, cartao, poupanca, livre, gasto, saldo, per, atual, futuro,
-      diasTotal, diasRest, diasPassados, gastoHoje, hojePode, porDia, previsto, ritmo, aPagar, porCat };
+      totalContas, faltaPagar, jaPago, nContas, naConta: r2(renda - jaPago - gasto), diasTotal, diasRest, diasPassados, gastoHoje, hojePode, porDia, previsto, ritmo, aPagar, porCat };
   };
   /* dia de vencimento dentro do período do mês financeiro */
   function venceEm(mes, dia) {
@@ -342,6 +387,7 @@
     const mes = F.mesAtual(), p = F.plano(mes, true), rs = F.resumo(mes);
     return {
       mes, categorias: F.CATEGORIAS,
+      rendas: p ? p.rendas.map((x) => ({ nome: x.nome, valor: x.valor })) : [],
       fixas: p ? p.fixas.map((x) => ({ nome: x.nome, valor: x.valor, pago: x.pago })).concat([{ nome: "Fatura do cartão", valor: p.cartao.valor, pago: p.cartao.pago }, { nome: "Poupança", valor: p.poupanca.valor, pago: p.poupanca.pago }]) : [],
       eventuais: F.cfg().eventuais.map((x) => x.nome),
       cofrinhos: ["Poupança"].concat(F.metas().map((m) => m.nome)),
@@ -354,6 +400,7 @@
 - "gasto_lancar": ele gastou, pagou ou comprou algo ("gastei 25 no lanche", "paguei 30 de uber ontem", "lança 12 reais de pão de queijo", "comprei uma calça de 69,90"). "gastos" = LISTA [{"valor":número em reais com ponto decimal ("25 e 50" = 25.5),"descricao":"curta, com inicial maiúscula, sem o valor","categoria":uma de CONTEXTO.financas.categorias ou "","data":"AAAA-MM-DD"}]. Vários gastos numa fala = vários itens. Sem valor → "perguntar".
 - "receita_lancar": entrou dinheiro a mais ("recebi 150 de extra", "entrou 200 de venda"): "gastos" no mesmo formato (valor, descricao, data).
 - "conta_paga": ele pagou uma conta FIXA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou.
+- "conta_alterar": o VALOR de uma conta fixa, da renda, do cartão ou da poupança mudou daqui para frente ("a conta da Claro aumentou para 90", "o convênio agora é 380", "meu salário agora é 2100", "a fatura do cartão veio 650"), ou ele quer adicionar/tirar uma conta fixa. "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas ou rendas (ex.: Claro/celular → a conta de celular da lista),"valor": número,"nova": true só se ele pedir para ADICIONAR conta que não existe,"remover": true se pedir para tirar}. Vale para este mês e os próximos.
 - "meta_guardar": ele guardou dinheiro num cofrinho/objetivo ("guardei 170 pro casamento do Victor", "coloquei 50 na reserva da viagem"): "gastos" = [{"valor":número,"descricao":"nome do cofrinho (de CONTEXTO.financas.cofrinhos se existir)"}]. "desfazer": true se ele TIROU dinheiro do cofrinho.
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
@@ -388,6 +435,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       return { acao: "receber_ok", conta: { nome: g[1], valor: g[2] ? F.num(g[2]) : null } };
     if ((g = t.match(/^recebi (?:o dinheiro |os? \d+(?:[.,]\d{1,2})? |o pix )?(?:do|da|de) (.+)$/)) && F.acharReceber(g[1]))
       return { acao: "receber_ok", conta: { nome: g[1], valor: null } };
+    /* "a conta da claro aumentou para 90" / "o convênio agora é 380" / "meu salário agora é 2100" */
+    if ((g = t.match(/^(?:a |o |meu |minha )?(?:conta |fatura |valor )?(?:do |da |de )?(.+?) (?:aumentou|subiu|baixou|diminuiu|caiu|mudou|passou|foi|vai) (?:para|pra|a) (?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)) ||
+        (g = t.match(/^(?:a |o |meu |minha )?(?:conta |fatura )?(?:do |da |de )?(.+?) agora (?:e|vai ser|custa|vem|fica|ficou) (?:de )?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)) ||
+        (g = t.match(/^(?:muda|altera|atualiza|troca|coloca)(?: o valor)? (?:d[oa] |a |o )?(?:conta |fatura )?(?:do |da |de )?(.+?) (?:para|pra) (?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/))) {
+      if (F.acharItem(F.mesAtual(), g[1])) return { acao: "conta_alterar", conta: { nome: g[1], valor: F.num(g[2]) } };
+    }
+    if ((g = t.match(/^(?:a )?fatura(?: do cartao)? (?:veio|vai vir|fechou|ficou|deu)(?: em| de)? (?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/))) return { acao: "conta_alterar", conta: { nome: "fatura do cartão", valor: F.num(g[1]) } };
     /* "paguei o convênio" / "já guardei a poupança" (sem valor): conta fixa do mês */
     if ((g = t.match(/^(?:ja |acabei de )?(?:paguei|pago|quitei|guardei)(?: a| o| as| os)? (?:conta (?:do |da |de )?)?([a-z][a-z ]{2,40})$/)) && !/\d/.test(t)) {
       const c = F.acharConta(F.mesAtual(), g[1]);
@@ -411,13 +465,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       else if (/semana/.test(per)) { f.de = J.addDias(hoje, -((J.diaSemana(hoje) + 6) % 7)); f.ate = hoje; }
       return { acao: "financas_ver", filtro: f };
     }
-    if (/^(quais|que) contas (ainda )?(eu )?(falta|faltam|tenho) (pra |para |a )?pagar|^contas (a|pra|para) pagar$|^o que (ainda )?falta pagar$/.test(t)) return { acao: "financas_ver", filtro: { foco: "contas" } };
+    if (/^(quais|que) contas (ainda )?(eu )?(falta|faltam|tenho) (pra |para |a )?pagar|^contas (a|pra|para) pagar$|^o que (ainda )?falta pagar$|^quanto (eu )?(ja )?paguei( de contas)?$|^quanto (ainda )?falta (pra |para |a )?pagar|^(como estao|como tao) (as |minhas )?contas/.test(t)) return { acao: "financas_ver", filtro: { foco: "contas" } };
     if (/^(abre|abrir|mostra|ver)( as| a| minhas| minha)? (financas|planilha|controle financeiro)$/.test(t)) return { acao: "financas_abrir" };
     return null;
   };
 
   /* ================= executar o que o cérebro decidiu ================= */
-  F.ACOES = ["gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok"];
+  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok"];
   F.trata = (a) => F.ACOES.includes(a);
   const diaTxt = (d) => { const hoje = J.agora().data; return d === hoje ? "" : d === J.addDias(hoje, -1) ? ", ontem" : `, em ${fmtD(d)}`; };
   function fraseSaldo(rs) {
@@ -465,6 +519,24 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const falta = F.resumo(mes).aPagar;
         const nomeC = c.id === "poupanca" ? "Poupança" : c.nome;
         return dizer(r.desfazer ? `Certo, senhor. ${nomeC} voltou para as contas a pagar.` : `Pronto, senhor: ${nomeC} marcada como ${c.id === "poupanca" ? "guardada" : "paga"} (${F.brl(alvo.valor)}).${falta.length ? ` Falta${falta.length > 1 ? "m" : ""} ${falta.length}: ${falta.map((x) => x.nome).join(", ")}.` : " Todas as contas do mês estão em dia."}`);
+      }
+      case "conta_alterar": {
+        const nome = (r.conta && r.conta.nome) || "", v = r.conta && F.num(r.conta.valor);
+        const it = F.acharItem(mes, nome);
+        if (r.conta && r.conta.remover) {
+          if (!it || it.qual === "cartao" || it.qual === "poupanca") return dizer(`Não encontrei ${nome || "essa conta"} nas contas do mês, senhor.`);
+          F.definirItem(mes, { qual: it.qual, id: it.id, nomeAnt: it.nome, remover: true }, true);
+          return dizer(`Pronto, senhor: tirei ${it.nome} deste mês e dos próximos.`);
+        }
+        if (!(v >= 0) || isNaN(v)) return dizer("Qual é o novo valor, senhor?");
+        if (!it) {
+          if (!(r.conta && r.conta.nova)) return dizer(`Não encontrei ${nome || "essa conta"} nas contas fixas, senhor. Quer que eu adicione como conta nova de ${F.brl(v)}?`);
+          F.definirItem(mes, { qual: "fixas", nome: titulo(nome), valor: v }, true);
+          return dizer(`Pronto, senhor: adicionei ${titulo(nome)}, ${F.brl(v)}, a partir deste mês. Os próximos meses já vêm com ela.`);
+        }
+        const antes = it.qual === "cartao" || it.qual === "poupanca" ? (F.plano(mes, false) || {})[it.qual] && F.plano(mes, false)[it.qual].valor : it.valor;
+        F.definirItem(mes, { qual: it.qual, id: it.id, nomeAnt: it.nome, nome: it.nome, valor: v }, true);
+        return dizer(`Anotado, senhor: ${it.nome} ${antes != null && antes !== v ? `passou de ${F.brl(antes)} para ${F.brl(v)}` : `agora é ${F.brl(v)}`}, neste mês e nos próximos.` + fraseSaldo(F.resumo(mes)));
       }
       case "meta_guardar": {
         const g = (Array.isArray(r.gastos) ? r.gastos : [])[0];
@@ -517,8 +589,9 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     }
     if (foco === "contas") {
       if (!rs.plano) return "Ainda não há contas cadastradas para este mês, senhor. Veja a aba Finanças, em Contas.";
-      if (!rs.aPagar.length) return `Todas as contas de ${nm} estão pagas, senhor.`;
-      return `Faltam ${rs.aPagar.length === 1 ? "1 conta" : rs.aPagar.length + " contas"} em ${nm}, senhor: ${rs.aPagar.map((x) => `${x.nome}, ${F.brl(x.valor)}${x.vence ? ` (vence ${fmtD(x.vence)})` : ""}`).join("; ")}. Total de ${F.brl(soma(rs.aPagar))}.`;
+      const sobra = r2(rs.naConta - rs.faltaPagar), fim = ` Depois de tudo pago, ${sobra >= 0 ? `sobram ${F.brl(sobra)} livres no mês` : `faltariam ${F.brl(-sobra)} no mês`}.`;
+      if (!rs.aPagar.length) return `Todas as contas de ${nm} estão pagas, senhor: ${F.brl(rs.jaPago)}.` + fim;
+      return `O senhor já pagou ${F.brl(rs.jaPago)} de ${F.brl(rs.totalContas)}. Faltam ${rs.aPagar.length === 1 ? "1 conta" : rs.aPagar.length + " contas"}, ${F.brl(rs.faltaPagar)}: ${rs.aPagar.map((x) => `${x.nome}, ${F.brl(x.valor)}${x.vence ? ` (vence ${fmtD(x.vence)})` : ""}`).join("; ")}.` + fim;
     }
     if (foco === "gastos") {
       let ls = f.de ? F.lista().filter((l) => l.data >= f.de && l.data <= (f.ate || f.de)) : rs.lancs;
@@ -708,7 +781,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     salvarMeses(ms); J.store.salvarLista(COL, resto);
     const ult = lidos.slice().sort((a, b) => a.mes.localeCompare(b.mes)).pop();
     const c = F.cfg();
-    if (ult) { c.rendas = ult.rendas.map((r) => ({ nome: r.nome, valor: r.valor })).filter((r) => r.nome !== "Extra"); c.fixas = ult.fixas.map((f) => ({ nome: f.nome, valor: f.valor, dia: (c.fixas.find((y) => sa(y.nome) === sa(f.nome)) || {}).dia || 0 })); c.poupanca = ult.poupanca; c.cartao = 0; }
+    if (ult) { c.rendas = ult.rendas.map((r) => ({ nome: r.nome, valor: r.valor })).filter((r) => r.nome !== "Extra"); c.fixas = ult.fixas.map((f) => ({ nome: f.nome, valor: f.valor, dia: (c.fixas.find((y) => sa(y.nome) === sa(f.nome)) || {}).dia || 0 })); c.poupanca = ult.poupanca; c.cartao = ult.cartao; }
     const ev = {}; (c.eventuais || []).forEach((e) => { ev[sa(e.nome)] = e; });
     lidos.slice().sort((a, b) => a.mes.localeCompare(b.mes)).forEach((x) => x.eventuais.forEach((e) => { ev[sa(e.nome)] = { nome: e.nome, valor: e.valor }; }));
     c.eventuais = Object.values(ev);
@@ -736,7 +809,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   F.render = function () {
     const raiz = J.$("financas"); if (!raiz) return;
     const atual = F.mesAtual(); if (!mesSel) mesSel = atual;
-    const p = F.plano(mesSel, mesSel >= atual);
+    const p = F.plano(mesSel, mesSel === atual);
     const rs = F.resumo(mesSel);
     const nav = el("div", { class: "fn-nav" },
       el("button", { class: "icone", type: "button", "aria-label": "Mês anterior", html: ICO.esq, onclick: () => { mesSel = F.addMes(mesSel, -1); F.render(); } }),
@@ -920,17 +993,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   function telaContas(rs, p) {
     const out = [];
     if (!p) {
-      out.push(el("p", { class: "vazio", text: `${F.nomeMes(mesSel)} não tem planejamento, senhor.` }),
-        el("button", { class: "btn primario fn-larga", type: "button", text: "Criar com os valores padrão", onclick: () => { F.alterarPlano(mesSel, () => {}); F.render(); } }));
+      out.push(el("p", { class: "vazio", text: mesSel > F.mesAtual() ? `${F.nomeMes(mesSel)} ainda não começou, senhor. No dia ${F.inicio()} ele abre sozinho, já preenchido com a renda e as contas de agora (com as mudanças que o senhor fizer até lá).` : `${F.nomeMes(mesSel)} não tem planejamento, senhor.` }),
+        el("button", { class: "btn primario fn-larga", type: "button", text: mesSel > F.mesAtual() ? "Preencher agora para ajustar" : "Criar com os valores padrão", onclick: () => { F.alterarPlano(mesSel, () => {}); F.render(); } }));
       out.push(ajustes());
       return out;
     }
     const linhaC = (rot, v, sinal, cls) => el("div", { class: "fn-conta-linha " + (cls || "") }, el("span", { text: rot }), el("b", { text: (sinal || "") + F.brl(v) }));
-    out.push(el("div", { class: "card fn-calc fx-calc" },
-      el("div", { class: "fx-calc-t", text: "A conta do mês" }),
-      linhaC("Renda (salário, vale e extras)", rs.renda, "", "pos"), linhaC("Contas fixas", rs.fixas, "− "), linhaC("Fatura do cartão", rs.cartao, "− "), linhaC("Guardar na poupança", rs.poupanca, "− "),
-      el("div", { class: "fn-sep" }), linhaC("Me sobra para gastar", rs.livre, rs.livre < 0 ? "− " : "", "total" + (rs.livre < 0 ? " neg" : "")),
-      linhaC("Já gastei", rs.gasto, "− "), linhaC(rs.saldo < 0 ? "Passei do limite" : "Saldo atual", Math.abs(rs.saldo), rs.saldo < 0 ? "− " : "", "total" + (rs.saldo < 0 ? " neg" : ""))));
+    out.push(painelContas(rs));
     const sec = (titulo, total, linhas, botao) => secao(h3Dupla(titulo, F.brl(total)), el("div", { class: "grupo" }, ...linhas, botao));
     const add = (txt, fn) => el("button", { class: "linha fn-add", type: "button", onclick: fn }, el("span", { class: "fn-ico", html: ICO.mais }), el("div", { class: "rot", text: txt }));
     out.push(sec("Renda", rs.renda, p.rendas.map((r) => el("button", { class: "linha fn-linha", type: "button", onclick: () => abrirItem("rendas", r) }, el("span", { class: "fn-ico", text: "💰" }), el("div", { class: "rot", text: r.nome }), valorTxt(r.valor, "pos")))
@@ -945,6 +1014,28 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       add("Novo atalho", () => abrirAtalho()))));
     out.push(ajustes());
     return out;
+  }
+  /* painel em tempo real: o que já foi pago, o que falta e quanto vai sobrar */
+  function painelContas(rs) {
+    const linhaC = (rot, v, sinal, cls, dica) => el("div", { class: "fn-conta-linha " + (cls || "") }, el("span", {}, rot, dica ? el("small", { text: dica }) : null), el("b", { text: (sinal || "") + F.brl(Math.abs(v)) }));
+    const pagas = rs.nContas - rs.aPagar.length, pc = rs.totalContas > 0 ? (rs.jaPago / rs.totalContas) * 100 : 0;
+    const tile = (rot, v, cls, sub) => el("div", { class: "fx-met" }, el("small", { text: rot }), el("b", { class: cls || "", text: F.brl(v) }), sub ? el("small", { class: "fx-met-sub", text: sub }) : null);
+    const sobra = r2(rs.naConta - rs.faltaPagar);
+    return el("div", { class: "card fx-painel" },
+      el("div", { class: "fx-painel-top" }, el("div", {}, el("div", { class: "fx-calc-t", text: "Contas do mês" }), el("div", { class: "fx-painel-tot", text: F.brl(rs.totalContas) }), el("small", { text: "fixas + cartão + poupança" })),
+        el("div", { class: "fx-painel-n" }, el("b", { text: `${pagas}/${rs.nContas}` }), el("small", { text: "pagas" }))),
+      el("div", { class: "fx-prog grande" }, el("i", { style: `width:${pc.toFixed(1)}%` })),
+      el("div", { class: "fx-mets" }, tile("Já paguei", rs.jaPago, "pos", `${Math.round(pc)}%`), tile("Falta pagar", rs.faltaPagar, rs.faltaPagar ? "alerta" : "pos", rs.aPagar.length ? `${rs.aPagar.length} conta${rs.aPagar.length > 1 ? "s" : ""}` : "tudo pago"), tile("Variáveis", rs.gasto, "", `${rs.desp.length} lançamento${rs.desp.length === 1 ? "" : "s"}`)),
+      el("div", { class: "fx-calc-t", text: "Em tempo real" }),
+      linhaC("Renda do mês", rs.renda, "", "pos"),
+      linhaC("Contas já pagas", rs.jaPago, "− "),
+      linhaC("Gastos variáveis", rs.gasto, "− "),
+      el("div", { class: "fn-sep" }),
+      linhaC("Deve ter na conta agora", rs.naConta, rs.naConta < 0 ? "− " : "", "sub" + (rs.naConta < 0 ? " neg" : "")),
+      linhaC("Contas que faltam pagar", rs.faltaPagar, "− "),
+      el("div", { class: "fn-sep" }),
+      linhaC(sobra < 0 ? "Vai faltar no mês" : "Vai sobrar livre no mês", sobra, sobra < 0 ? "− " : "", "total" + (sobra < 0 ? " neg" : ""), rs.atual && rs.diasRest > 1 && sobra > 0 ? `cerca de ${F.brl(sobra / rs.diasRest)} por dia até ${fmtD(rs.per.ate)}` : ""),
+      rs.previsto != null ? el("p", { class: "fx-nota " + (rs.previsto >= 0 ? "" : "neg"), text: `🔮 No ritmo atual dos gastos variáveis, o mês fecha ${rs.previsto >= 0 ? `com ${F.brl(rs.previsto)} sobrando` : `${F.brl(-rs.previsto)} no vermelho`}.` }) : null);
   }
   function seletorArquivo() {
     let arq = document.getElementById("fn-arquivo");
@@ -1064,10 +1155,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       el("label", { class: "linha-check" }, sempre, el("span", { text: "Valer também para os próximos meses" })), aviso);
     const botoes = el("div", { class: "botoes" });
     const nomeAnt = x.nome;
-    const noModelo = (fn) => { if (!sempre.checked) return; const c = F.cfg(); fn(c[qual]); F.salvarCfg(c); };
     if (editando) botoes.append(botaoApagar(() => {
-      F.alterarPlano(mesSel, (p) => { p[qual] = p[qual].filter((y) => y.id !== x.id); });
-      noModelo((l) => { const i = l.findIndex((y) => sa(y.nome) === sa(nomeAnt)); if (i >= 0) l.splice(i, 1); });
+      F.definirItem(mesSel, { qual, id: x.id, nomeAnt, remover: true }, sempre.checked);
       J.ui.fecharFolha(); J.ui.toast("Removida");
     }));
     botoes.append(el("button", { class: "btn primario", type: "submit", text: editando ? "Salvar" : "Adicionar" }));
@@ -1077,8 +1166,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!n) { aviso.hidden = false; aviso.textContent = "Dê um nome."; return; }
       if (!(v >= 0)) { aviso.hidden = false; aviso.textContent = "Digite o valor."; return; }
       const extra = ehRenda ? {} : { dia: d };
-      F.alterarPlano(mesSel, (p) => { if (editando) { const y = p[qual].find((z) => z.id === x.id); if (y) Object.assign(y, { nome: n, valor: v }, extra); } else p[qual].push(Object.assign({ id: J.uid(), nome: n, valor: v }, ehRenda ? {} : { pago: false }, extra)); });
-      noModelo((l) => { const i = l.findIndex((y) => sa(y.nome) === sa(nomeAnt || n)); const o = Object.assign({ nome: n, valor: v }, extra); if (i >= 0) l[i] = o; else l.push(o); });
+      F.definirItem(mesSel, Object.assign({ qual, id: x.id, nomeAnt: nomeAnt || n, nome: n, valor: v }, extra), sempre.checked);
       F.agendarContas();
       J.ui.fecharFolha(); J.ui.toast(editando ? "Salvo" : "Adicionada");
     };
@@ -1088,14 +1176,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const p = F.plano(mesSel, false) || F.alterarPlano(mesSel, () => {}), alvo = id === "cartao" ? p.cartao : p.poupanca;
     const f = el("form", { class: "form", autocomplete: "off" });
     const valor = inValor(alvo.valor || "");
-    const sempre = el("input", { type: "checkbox" }); sempre.checked = id === "poupanca";
+    const sempre = el("input", { type: "checkbox" }); sempre.checked = true;
     f.append(campo(id === "cartao" ? "Valor da fatura (R$)" : "Quanto guardar neste mês (R$)", valor), el("label", { class: "linha-check" }, sempre, el("span", { text: "Valer também para os próximos meses" })),
-      el("p", { class: "fraco fn-dica", text: id === "cartao" ? "A fatura muda todo mês: atualize quando ela fechar." : "Esse valor sai do que sobra para gastar, como na planilha, e soma no cofrinho Poupança quando marcado como guardado." }),
+      el("p", { class: "fraco fn-dica", text: id === "cartao" ? "O próximo mês já abre com este valor; se a fatura mudar, é só atualizar aqui ou me dizer." : "Esse valor sai do que sobra para gastar, como na planilha, e soma no cofrinho Poupança quando marcado como guardado." }),
       el("div", { class: "botoes" }, el("button", { class: "btn primario", type: "submit", text: "Salvar" })));
     f.onsubmit = (e) => {
       e.preventDefault(); const v = F.num(valor.value) || 0;
-      F.alterarPlano(mesSel, (q) => { (id === "cartao" ? q.cartao : q.poupanca).valor = v; });
-      if (sempre.checked) { const c = F.cfg(); c[id] = v; F.salvarCfg(c); }
+      F.definirItem(mesSel, { qual: id, valor: v }, sempre.checked);
       J.ui.fecharFolha(); J.ui.toast("Salvo");
     };
     J.ui.abrirFolha(id === "cartao" ? "Fatura do cartão" : "Poupança do mês", f);
