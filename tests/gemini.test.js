@@ -23,11 +23,12 @@ igual(G.escolherModelos(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-fl
 
 /* G.json: 404 (aposentado) e 503 (ocupado) passam para o próximo; 503 em todos tenta de novo */
 G.chave = () => "x";
-function simular(respostas) {
+function simular(respostas, demora = {}) {
   const chamadas = [];
   ctx._fetch = async (url) => {
     const m = url.match(/models\/([^:]+):/)[1]; chamadas.push(m);
     const st = (respostas[m] || []).shift() || 200;
+    if (demora[m]) await new Promise((r) => setTimeout(r, demora[m]));
     if (st === 200) return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"acao":"conversa","resposta":"ok ' + m + '"}' }] } }] }) };
     return { ok: false, status: st, json: async () => ({ error: { message: st === 503 ? "This model is currently experiencing high demand" : "not found" } }) };
   };
@@ -51,5 +52,14 @@ function simular(respostas) {
   simular({ "c-flash": [503, 503, 503], "d-flash": [503, 503, 503] });
   try { await G.json("s", [{ text: "oi" }]); assert.fail("devia falhar"); }
   catch (e) { igual(e.tipo, "ocupado", "tipo ocupado"); assert.ok(/sobrecarregados/.test(G.explicar(e))); ok++; }
+  /* corrida: o 1º demora; depois de G.PRESSA o 2º entra junto e ganha */
+  G.PRESSA = 50;
+  J.store.set("gemini.modelo", "lento-flash"); J.store.set("gemini.reservas", ["rapido-flash"]);
+  simular({}, { "lento-flash": 1500 });
+  const t0 = Date.now();
+  r = await G.json("s", [{ text: "oi" }]);
+  igual(r.resposta, "ok rapido-flash", "segundo modelo responde antes");
+  assert.ok(Date.now() - t0 < 1000, "não esperou o lento"); ok++;
+  igual(G.medida.modelo, "rapido-flash", "mede o tempo");
   console.log(`${ok} testes ok`);
 })().catch((e) => { console.error("FALHOU:", e.message); process.exit(1); });

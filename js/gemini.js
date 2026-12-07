@@ -14,6 +14,7 @@
   const RESERVAS_PADRAO = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-2.5-flash-lite"];
   G.modelo = () => J.store.get("gemini.modelo", "gemini-flash-latest");
   G.reservas = () => J.store.get("gemini.reservas", RESERVAS_PADRAO);
+  G.PRESSA = 5000; // ms de espera antes de chamar um segundo modelo em paralelo
   let pausados = {}; // modelo -> até quando evitar (após limite/ocupado)
   G.modeloVoz = () => J.store.get("gemini.modeloVoz", "gemini-2.5-flash-preview-tts");
 
@@ -146,13 +147,31 @@
         return null;
       }
     };
-    for (const modelo of ordem) { const r = await tentar(modelo); if (r) return r.ok; }
+    /* corrida: se o modelo não responder em G.PRESSA ms, chama o próximo junto e fica com quem responder primeiro */
+    const r1 = await new Promise((ok, erro) => {
+      let i = 0, ativos = 0, fim = false;
+      const proximo = () => {
+        if (fim) return;
+        if (i >= ordem.length) { if (!ativos) { fim = true; ok(null); } return; }
+        const modelo = ordem[i++]; ativos++;
+        const t0 = Date.now();
+        const pressa = setTimeout(() => { if (ativos < 2) proximo(); }, G.PRESSA);
+        tentar(modelo).then((r) => {
+          clearTimeout(pressa); ativos--;
+          if (fim) return;
+          if (r) { fim = true; G.medida = { modelo, ms: Date.now() - t0, total: Date.now() - inicio, quando: Date.now() }; J.store.set("gemini.medida", G.medida); ok(r); }
+          else proximo();
+        }, (e) => { clearTimeout(pressa); ativos--; if (!fim) { fim = true; erro(e); } });
+      };
+      proximo();
+    });
+    if (r1) return r1.ok;
     /* todos ocupados ("high demand" é passageiro): espera um pouco e tenta de novo os que estavam só ocupados */
     for (const espera of [1500, 3000]) {
       if (!ocupados.length || Date.now() - inicio > 25000) break;
       await J.sleep(espera);
       const de_novo = ocupados.splice(0);
-      for (const modelo of de_novo) { const r = await tentar(modelo); if (r) return r.ok; }
+      for (const modelo of de_novo) { const t0 = Date.now(); const r = await tentar(modelo); if (r) { G.medida = { modelo, ms: Date.now() - t0, total: Date.now() - inicio, quando: Date.now() }; J.store.set("gemini.medida", G.medida); return r.ok; } }
     }
     throw principal;
   };
@@ -189,11 +208,11 @@
       else if (/gemini-[3-9]|latest/.test(modelo)) corpo.generationConfig.thinkingConfig = { thinkingLevel: "minimal" };
     }
     let j;
-    try { j = await chamar(`models/${modelo}:generateContent`, corpo, { timeout: 15000 }); }
+    try { j = await chamar(`models/${modelo}:generateContent`, corpo, { timeout: 12000 }); }
     catch (e) {
       if (e.tipo === "api" && e.status === 400 && corpo.generationConfig.thinkingConfig) {
         delete corpo.generationConfig.thinkingConfig; J.store.set(chaveSP, false);
-        j = await chamar(`models/${modelo}:generateContent`, corpo, { timeout: 15000 });
+        j = await chamar(`models/${modelo}:generateContent`, corpo, { timeout: 12000 });
       } else throw e;
     }
     return G.lerJSON(textoDaResposta(j));

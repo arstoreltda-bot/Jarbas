@@ -77,7 +77,7 @@
     const { esperaInicial = 20000, silencio = Infinity, maximo = 300000, onTexto, onFala } = opcoes;
     const rec = new Reconhecedor();
     rec.lang = "pt-BR"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-    let texto = "", parcial = "", falou = false, cancelado = false, comecou = false, fim, falhou, tSil, tIni, tMax;
+    let acabou = false, texto = "", parcial = "", falou = false, cancelado = false, comecou = false, fim, falhou, tSil, tIni, tMax;
     const limpar = () => { clearTimeout(tSil); clearTimeout(tIni); clearTimeout(tMax); };
     const pronto = new Promise((ok, erro) => { fim = ok; falhou = erro; });
     rec.onstart = () => { comecou = true; };
@@ -92,7 +92,7 @@
       const tudo = (texto + " " + parcial).trim();
       if (tudo && !falou) { falou = true; clearTimeout(tIni); onFala && onFala(); }
       onTexto && onTexto(tudo);
-      if (silencio !== Infinity) { clearTimeout(tSil); tSil = setTimeout(() => { try { rec.stop(); } catch (e) {} }, silencio); }
+      if (silencio !== Infinity) { clearTimeout(tSil); tSil = setTimeout(() => controle.parar(), silencio); }
     };
     rec.onerror = (ev) => {
       const c = ev.error || "erro";
@@ -103,19 +103,21 @@
       falhou(new Error(c === "not-allowed" && !comecou ? "not-allowed" : c));
     };
     rec.onend = () => {
-      limpar();
+      limpar(); if (acabou) return; acabou = true;
       if (cancelado) return fim(null);
       const final = (texto + " " + parcial).replace(/\s+/g, " ").trim();
       fim({ texto: final, falou: !!final });
     };
     try { rec.start(); } catch (e) { return Promise.reject(new Error("indisponivel")); }
-    tIni = setTimeout(() => { if (!falou) try { rec.stop(); } catch (e) {} }, esperaInicial);
-    tMax = setTimeout(() => { try { rec.stop(); } catch (e) {} }, maximo);
-    return Promise.resolve({
+    tIni = setTimeout(() => { if (!falou) controle.parar(); }, esperaInicial);
+    tMax = setTimeout(() => controle.parar(), maximo);
+    const controle = {
       pronto,
-      parar() { try { rec.stop(); } catch (e) {} },
+      /* tocou em Enviar: o iPhone às vezes demora segundos para fechar; usa o que já entendeu em até 0,6 s */
+      parar() { try { rec.stop(); } catch (e) {} setTimeout(() => { if (acabou || cancelado) return; acabou = true; limpar(); try { rec.abort(); } catch (e) {} const f = (texto + " " + parcial).replace(/\s+/g, " ").trim(); fim({ texto: f, falou: !!f }); }, 600); },
       cancelar() { cancelado = true; limpar(); try { rec.abort(); } catch (e) {} fim(null); },
-    });
+    };
+    return Promise.resolve(controle);
   };
 
   /* Grava até o senhor parar de falar (silêncio) ou tocar de novo.
