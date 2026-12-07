@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.10.2";
+  const VERSAO = "1.10.3";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -739,7 +739,7 @@
       if (!r) {
         try { r = await J.cerebro.entender(ent, pendente, historico); }
         catch (e1) {
-          if (e1.tipo === "chave" || e1.tipo === "semchave" || e1.tipo === "rede") throw e1;
+          if (e1.tipo === "chave" || e1.tipo === "semchave" || e1.tipo === "rede" || e1.tipo === "ocupado") throw e1; // "ocupado" já foi tentado de novo em todos os modelos
           await J.sleep(1500); // o Google às vezes falha uma vez: tenta de novo antes de incomodar o senhor
           r = await J.cerebro.entender(ent, pendente, historico);
         }
