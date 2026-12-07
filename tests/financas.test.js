@@ -1,0 +1,93 @@
+/* Testes das finanças (v2). Rodar: node tests/financas.test.js
+   Valores inventados: nenhum dado real do Alison entra aqui. */
+"use strict";
+const fs = require("fs"), path = require("path"), vm = require("vm"), assert = require("assert");
+const raiz = path.join(__dirname, "..");
+const mem = {};
+const ctx = { window: {}, console, Intl, Date, Math, JSON, navigator: {}, setTimeout: () => 0, clearTimeout() {},
+  document: { addEventListener() {}, hidden: true, getElementById: () => null },
+  localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; }, key: (i) => Object.keys(mem)[i], get length() { return Object.keys(mem).length; } } };
+vm.createContext(ctx);
+for (const f of ["js/util.js", "js/financas.js", "js/cerebro.js"]) vm.runInContext(fs.readFileSync(path.join(raiz, f), "utf8"), ctx, { filename: f });
+const J = ctx.window.J, F = J.financas, C = J.cerebro;
+let hoje = "2026-12-07";
+J.agora = () => ({ data: hoje, hora: "10:00" });
+J.agenda = { paraIA: () => [] };
+J.vibrar = () => {};
+let ok = 0, falhas = 0;
+function caso(nome, fn) { try { fn(); ok++; } catch (e) { falhas++; console.log("FALHOU:", nome, "\n ", e.message); } }
+const igual = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
+
+/* ---------- mês financeiro ---------- */
+caso("migração põe o salário no dia 5", () => igual(F.inicio(), 5));
+caso("dia 7/12 é Dezembro", () => igual(F.mesDe("2026-12-07"), "2026-12"));
+caso("dia 4/12 ainda é Novembro", () => igual(F.mesDe("2026-12-04"), "2026-11"));
+caso("dia 5/12 começa Dezembro", () => igual(F.mesDe("2026-12-05"), "2026-12"));
+caso("período de Dezembro", () => igual(F.periodo("2026-12"), { de: "2026-12-05", ate: "2027-01-04" }));
+caso("salário dia 30: 30/05 é Junho", () => { const c = F.cfg(); c.inicio = 30; J.store.set("fin.config", c); igual(F.mesDe("2026-05-30"), "2026-06"); igual(F.periodo("2026-06"), { de: "2026-05-30", ate: "2026-06-29" }); c.inicio = 5; J.store.set("fin.config", c); });
+caso("dia 1: mês normal", () => { const c = F.cfg(); c.inicio = 1; J.store.set("fin.config", c); igual(F.periodo("2026-02"), { de: "2026-02-01", ate: "2026-02-28" }); c.inicio = 5; J.store.set("fin.config", c); });
+
+/* ---------- frases entendidas sem a IA ---------- */
+const R = (t) => C.rapido(t);
+caso("gastei 25 no lanche", () => { const r = R("gastei 25 no lanche"); igual([r.acao, r.gastos[0].valor, r.gastos[0].descricao], ["gasto_lancar", 25, "lanche"]); });
+caso("guardei pro casamento", () => { const r = R("Guardei 170 pro casamento do Victor"); igual([r.acao, r.gastos[0].valor, r.gastos[0].descricao, r.desfazer], ["meta_guardar", 170, "casamento do victor", false]); });
+caso("guardei na poupança", () => { const r = R("guardei 100 reais na poupança"); igual([r.acao, r.gastos[0].descricao], ["meta_guardar", "poupança"]); });
+caso("tirei do cofrinho", () => { const r = R("tirei 50 do cofrinho da viagem"); igual([r.acao, r.desfazer, r.gastos[0].descricao], ["meta_guardar", true, "viagem"]); });
+caso("peguei 20 de uber não é cofrinho", () => igual(R("peguei 20 de uber"), null));
+caso("amor vai me passar", () => { const r = R("O amor vai me passar 19,90 do iCloud"); igual([r.acao, r.gastos[0].valor, r.gastos[0].descricao, r.gastos[0].categoria], ["receber_add", 19.9, "amor", "icloud"]); });
+caso("fulano me deve", () => { const r = R("o Gabriel me deve 30"); igual([r.acao, r.gastos[0].descricao], ["receber_add", "gabriel"]); });
+caso("posso gastar 120 num tênis", () => igual(R("Posso gastar 120 num tênis?"), { acao: "financas_ver", filtro: { foco: "simular", valor: 120 } }));
+caso("dá pra comprar", () => igual(R("dá pra comprar uma calça de 89,90?").filtro, { foco: "simular", valor: 89.9 }));
+caso("quanto posso gastar hoje", () => igual(R("Quanto eu posso gastar hoje?").filtro.foco, "hoje"));
+caso("quanto ainda posso gastar", () => igual(R("quanto ainda posso gastar?").filtro.foco, "saldo"));
+caso("como vou fechar o mês", () => igual(R("como vou fechar o mês?").filtro.foco, "previsao"));
+caso("quanto já guardei", () => igual(R("quanto eu já guardei?").filtro.foco, "guardado"));
+caso("como estão minhas finanças", () => igual(R("como estão minhas finanças?").filtro.foco, "resumo"));
+caso("como foi o mês passado", () => igual(R("como foi o mês passado?").filtro, { foco: "resumo", mes: "2026-11" }));
+caso("quem me deve", () => igual(R("quem me deve?").filtro.foco, "receber"));
+
+/* ---------- um mês inventado ---------- */
+J.store.set("fin.meses", { "2026-12": { rendas: [{ id: "r1", nome: "Salário", valor: 3000 }], fixas: [{ id: "f1", nome: "Internet", valor: 100, pago: true, dia: 10 }, { id: "f2", nome: "Seguro da moto", valor: 150, pago: false, dia: 8 }], cartao: { valor: 500, pago: false }, poupanca: { valor: 250, pago: false } } });
+J.store.salvarLista("lancamentos", []);
+F.lancar({ valor: 100, descricao: "Mercado", data: "2026-12-05" });
+F.lancar({ valor: 50, descricao: "Lanche", data: "2026-12-06" });
+F.lancar({ valor: 30, descricao: "Uber", data: "2026-12-07" });
+caso("paguei o seguro (sem valor)", () => igual(R("paguei o seguro da moto"), { acao: "conta_paga", conta: { nome: "Seguro da moto", valor: null } }));
+caso("já guardei a poupança", () => igual(R("já guardei a poupança").acao, "conta_paga"));
+caso("paguei algo que não é conta vai para a IA", () => igual(R("paguei o pastel"), null));
+caso("conta da planilha", () => { const rs = F.resumo("2026-12"); igual([rs.renda, rs.fixas, rs.livre, rs.gasto, rs.saldo], [3000, 250, 2000, 180, 1820]); });
+caso("quanto pode gastar hoje", () => {
+  const rs = F.resumo("2026-12"); // 31 dias; faltam 29 contando hoje; antes de hoje gastou 150
+  igual([rs.diasTotal, rs.diasRest, rs.hojePode], [31, 29, Math.round(((2000 - 150) / 29 - 30) * 100) / 100]);
+});
+caso("previsão no 3º dia", () => { const rs = F.resumo("2026-12"); igual(rs.previsto, Math.round((2000 - (180 / 3) * 31) * 100) / 100); });
+caso("conta vencendo amanhã vira alerta", () => assert.ok(F.insights("2026-12").some((i) => /Seguro da moto vence amanhã/.test(i.texto))));
+caso("simular gasto que cabe", () => assert.match(F.responder({ foco: "simular", valor: 120 }), /^Pode, senhor: depois disso ainda restam R\$\s1\.700,00/));
+caso("simular gasto que não cabe", () => assert.match(F.responder({ foco: "simular", valor: 5000 }), /^Não recomendo/));
+
+/* ---------- cofrinhos e a receber (pela execução) ---------- */
+const falado = [];
+const io = { dizer: async (t) => { falado.push(t); }, porVoz: false, ouvirDeNovo() {} };
+(async () => {
+  await F.executar(R("guardei 200 pro casamento do Victor"), io);
+  caso("cria cofrinho e guarda", () => { const m = F.metas(); igual([m.length, m[0].nome, F.saldoMeta(m[0].id)], [1, "Casamento do Victor", 200]); assert.match(falado.pop(), /Criei o cofrinho/); });
+  caso("guardar desconta do livre", () => igual(F.resumo("2026-12").saldo, 1620));
+  await F.executar(R("guardei 50 no casamento"), io);
+  caso("guarda no mesmo cofrinho", () => { igual(F.saldoMeta(F.metas()[0].id), 250); assert.match(falado.pop(), /Já são R\$\s250,00/); });
+  await F.executar(R("tirei 30 do cofrinho do casamento"), io);
+  caso("tira do cofrinho", () => igual(F.saldoMeta(F.metas()[0].id), 220));
+  await F.executar(R("a Ana vai me passar 40 do presente"), io);
+  caso("anota a receber", () => igual(F.aReceber().map((x) => [x.nome, x.valor, x.obs]), [["Ana", 40, "presente"]]));
+  const antes = F.resumo("2026-12").renda;
+  await F.executar(R("a Ana me passou"), io);
+  caso("recebeu: entra no mês", () => { igual([F.aReceber().length, F.resumo("2026-12").renda - antes], [0, 40]); assert.match(falado.pop(), /Ana pagou R\$\s40,00/); });
+  await F.executar(R("paguei o seguro da moto"), io);
+  caso("conta paga por voz", () => { igual(F.plano("2026-12").fixas[1].pago, true); });
+  caso("poupança guardada soma no cofrinho", () => { F.marcarPaga("2026-12", "poupanca", true); igual(F.saldoPoupanca(), 250); });
+  caso("ajuste do saldo real", () => { const c = F.cfg(); c.poupancaAjuste = 50; J.store.set("fin.config", c); igual(F.saldoPoupanca(), 300); });
+  caso("resposta do guardado", () => assert.match(F.responder({ foco: "guardado" }), /^O senhor tem R\$\s520,00 guardados/));
+  hoje = "2026-12-10";
+  caso("dias seguidos sem gastar", () => { /* 08, 09 e hoje sem nada */ assert.ok(F.insights("2026-12").some((i) => /^3 dias seguidos sem gastos/.test(i.texto))); });
+  console.log(`${ok} ok, ${falhas} falha(s)`);
+  if (falhas) process.exitCode = 1;
+})();

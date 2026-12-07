@@ -22,4 +22,4 @@ Tudo fica no próprio iPhone (armazenamento do app). Em Ajustes há backup (expo
 - `index.html`, `styles.css`, `manifest.webmanifest`, `sw.js` (app offline)
 - `js/util.js` datas, armazenamento · `js/gemini.js` IA · `js/voz.js` microfone e fala
 - `js/agenda.js` agenda e lembretes · `js/cerebro.js` entende os pedidos · `js/app.js` telas
-- `js/financas.js` base do futuro módulo de controle financeiro
+- `js/financas.js` finanças (planilha do mês, gastos, contas, cofrinhos, previsões)

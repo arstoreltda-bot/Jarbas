@@ -351,3 +351,114 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .tf-dias[hidden]{display:none}
 .tf-dias .chip{min-width:44px;padding:8px 10px}
 .tf-dias .chip.ativo{background:var(--lat);color:var(--lat-tinta);border-color:var(--lat)}
+/* finanças v2 (v1.13.0) */
+.fx-abas{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -2px;padding:2px}
+.fx-abas::-webkit-scrollbar{display:none}
+.fx-abas button{appearance:none;flex:none;border:1px solid var(--linha);background:var(--card);color:var(--suave);font-weight:600;font-size:14.5px;padding:8px 14px;border-radius:999px;min-height:38px}
+.fx-abas button.ativo{background:var(--lat);border-color:var(--lat);color:var(--lat-tinta)}
+.fx-heroi{padding:16px;display:flex;flex-direction:column;gap:12px;border-top:3px solid var(--ok);background:radial-gradient(130% 90% at 0% 0%,#1c2b52 0%,transparent 60%),var(--card)}
+.fx-heroi.t-alerta{border-top-color:var(--alerta)}
+.fx-heroi.t-neg{border-top-color:var(--perigo)}
+.fx-heroi-top{display:flex;align-items:center;gap:14px}
+.fx-heroi-num{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fx-heroi .fn-grande{font-size:34px}
+.fx-heroi.t-neg .fn-grande{color:var(--perigo)}
+.fx-heroi.t-alerta .fn-grande{color:var(--lat2)}
+.fx-heroi-sub{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;color:var(--suave);font-size:13.5px}
+.fx-pilula{font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(89,201,143,.15);color:var(--ok)}
+.fx-pilula.t-alerta{background:rgba(240,163,90,.15);color:var(--alerta)}
+.fx-pilula.t-neg{background:rgba(255,122,115,.15);color:var(--perigo)}
+.fx-pilula.t-ok::before{content:"✓ "}
+.fx-pilula.t-alerta::before{content:"! "}
+.fx-pilula.t-neg::before{content:"✕ "}
+.fx-anel{position:relative;flex:none;width:96px;height:96px}
+.fx-anel svg{width:100%;height:100%;display:block}
+.fx-anel circle{fill:none;stroke-width:10}
+.fx-anel .trilho{stroke:#26314d}
+.fx-anel .arco{stroke:var(--ok);stroke-linecap:round;transition:stroke-dasharray .6s ease}
+.fx-anel.t-alerta .arco{stroke:var(--alerta)}
+.fx-anel.t-neg .arco{stroke:var(--perigo)}
+.fx-anel .tempo{stroke:var(--tinta);stroke-width:2.5;stroke-linecap:round;opacity:.85}
+.fx-anel-txt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05}
+.fx-anel-txt b{font-size:20px;font-variant-numeric:tabular-nums}
+.fx-anel-txt small{font-size:11px;color:var(--suave)}
+.fx-mets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fx-met{background:rgba(10,15,28,.35);border:1px solid var(--linha);border-radius:12px;padding:8px 10px;min-width:0}
+.fx-met small{display:block;color:var(--fraco);font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-met b{display:block;font-size:14.5px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-met b.neg{color:var(--perigo)}
+.fx-met b.pos{color:var(--ok)}
+.fx-prev{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--suave);padding-top:2px}
+.fx-prev.pos span:last-child{color:var(--tinta)}
+.fx-prev.neg span:last-child{color:var(--perigo)}
+.fx-fecha{appearance:none;width:100%;display:flex;gap:12px;align-items:center;padding:12px 14px;text-align:left;color:var(--tinta);border-left:3px solid var(--ok)}
+.fx-fecha.neg{border-left-color:var(--perigo)}
+.fx-fecha-txt{display:flex;flex-direction:column;min-width:0}
+.fx-fecha-txt b{font-size:15px}
+.fx-fecha-txt small{color:var(--suave);font-size:13px}
+.fx-ins{display:flex;flex-direction:column;gap:8px}
+.fx-in{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--linha);border-left:3px solid var(--azul);border-radius:14px;padding:11px 13px}
+.fx-in p{margin:0;font-size:14.5px;line-height:1.4}
+.fx-in.t-bom{border-left-color:var(--ok)}
+.fx-in.t-alerta{border-left-color:var(--alerta)}
+.fx-in.t-neg{border-left-color:var(--perigo)}
+.fx-in-ico{flex:none;font-size:19px;line-height:1.2;width:24px;text-align:center}
+.fx-prog{height:6px;border-radius:4px;background:#26314d;overflow:hidden;margin:0 0 10px}
+.fx-prog i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--ok),#8be0b3)}
+.fx-destino{padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.fx-pilha{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin-bottom:6px}
+.fx-pilha i{display:block;min-width:3px}
+.fx-pilha i.livre{background:repeating-linear-gradient(135deg,#26314d 0 6px,#2c3a5c 6px 12px)}
+.fx-leg{display:grid;grid-template-columns:12px 1fr auto auto;gap:10px;align-items:center;font-size:14.5px}
+.fx-leg b{font-variant-numeric:tabular-nums;min-width:86px;text-align:right}
+.fx-leg-p{color:var(--fraco);font-size:12.5px;font-variant-numeric:tabular-nums}
+.fx-leg.livre .fx-ponto{background:repeating-linear-gradient(135deg,#3a4870 0 3px,#26314d 3px 6px)}
+.fx-ponto{width:12px;height:12px;border-radius:4px}
+.fx-nota{margin:2px 0 0;font-size:13px}
+.fx-nota.neg{color:var(--perigo)}
+.fn-conta.urgente small{color:var(--alerta);font-weight:600}
+.fx-gtot{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px;padding:12px 14px}
+.fx-gtot small{display:block;color:var(--fraco);font-size:11.5px;font-weight:600}
+.fx-gtot b{font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fn-cat.ativo{background:var(--card2)}
+.fn-cat-v{display:flex;gap:8px;align-items:baseline}
+.fn-cat-v small{color:var(--fraco);font-size:12px}
+.fx-busca{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px}
+.fx-busca svg{width:18px;height:18px;fill:none;stroke:var(--fraco);stroke-width:2;display:block}
+.fx-busca input{flex:1;min-width:0;background:none;border:0;color:var(--tinta);font-size:16px;outline:none;padding:10px 0;-webkit-appearance:none}
+.fx-calc{border-top:3px solid var(--lat)}
+.fx-calc-t{font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--fraco);font-weight:700;margin-bottom:2px}
+.fx-guard{padding:16px 18px;display:flex;flex-direction:column;gap:4px;border-top:3px solid #00a888;background:radial-gradient(130% 90% at 100% 0%,#123c3a 0%,transparent 60%),var(--card)}
+.fx-guard small{color:var(--suave);font-size:13.5px}
+.fx-cofre{padding:14px;display:flex;flex-direction:column;gap:8px}
+.fx-cofre-top{display:flex;align-items:center;gap:12px}
+.fx-cofre-top .rot{flex:1;min-width:0;display:flex;flex-direction:column}
+.fx-cofre-top small{color:var(--suave);font-size:13px}
+.fx-cofre-ico{font-size:26px}
+.fx-cofre-v{font-size:19px;font-variant-numeric:tabular-nums}
+.fx-cofre .fx-prog{margin:0}
+.fx-cofre-meta{color:var(--suave);font-size:13px}
+.fx-cofre-bts{display:flex;gap:8px}
+.fx-cofre-bts .btn{flex:1;min-height:40px;padding:8px 10px;font-size:15px}
+.fx-ano{padding:14px;display:flex;flex-direction:column;gap:8px}
+.fx-ano-sub{color:var(--fraco);font-size:12.5px;text-align:center}
+.linha.fx-mes-l{appearance:none;width:100%;text-align:left;background:none;border-left:0;border-right:0;border-bottom:0;color:var(--tinta)}
+.linha.fx-mes-l:first-child{border-top:0}
+.fx-mes-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.fx-mes-top{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.fx-mes-txt small{color:var(--suave);font-size:12.5px}
+.fx-bala{position:relative;height:10px}
+.fx-bala span{position:absolute;left:0;top:0;bottom:0;border-radius:5px}
+.fx-bala-livre{background:#26314d}
+.fx-bala-gasto{background:#338ced;top:2px !important;bottom:2px !important}
+.fx-bala-gasto.neg{background:var(--perigo)}
+.fx-boas{padding:20px 18px;display:flex;flex-direction:column;gap:12px;text-align:center;align-items:center}
+.fx-boas h2{margin:0;font-size:20px}
+.fx-boas p{margin:0;color:var(--suave);font-size:15px}
+.fx-boas-ico{font-size:40px}
+.fx-imp{cursor:pointer}
+.fx-imp input{width:22px;height:22px;accent-color:var(--lat);flex:none}
+.fx-mets.col{grid-template-columns:1fr;gap:6px}
+.fx-mets.col .fx-met{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.fx-mets.col .fx-met small{font-size:13px}
+.fx-mets.col .fx-met b{font-size:16px}
