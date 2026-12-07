@@ -182,6 +182,8 @@ a{color:var(--lat2)}
 .orbe.grande{width:132px;height:132px;border:0;transition:transform .08s linear}
 .orbe.grande em{position:absolute;inset:-14px;border-radius:50%;border:2px solid rgba(240,200,120,.5);animation:respira 1.6s ease-in-out infinite}
 #escuta-txt{margin:6px 0 0;font-size:18px;font-weight:600;color:var(--tinta);text-align:center}
+#escuta-orbe.pulsando{animation:pulsaOuvir 1.2s ease-in-out infinite}
+@keyframes pulsaOuvir{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}
 .escuta .botoes{width:100%;max-width:420px}
 @keyframes aparece{from{opacity:0}}
 @keyframes sobe{from{transform:translateY(40px)}}
