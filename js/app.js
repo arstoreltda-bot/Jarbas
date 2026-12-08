@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.14.0";
+  const VERSAO = "1.15.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -1088,7 +1088,7 @@
     $("aviso").hidden = false; avisoAtual = null;
     try { V.destravar(); if (al.tom !== "info") V.som("aviso"); } catch (e) {}
     J.vibrar(al.tom === "neg" ? [200, 100, 200] : 120);
-    if (falar) setTimeout(() => dizer(al.texto), 600);
+    if (falar) setTimeout(() => dizer(al.fala || al.texto), 600);
   };
   const verificar = () => { A.verificarLembretes(avisar); A.verificarLembretes(avisar, T.comoCompromissos().concat(J.periodicos.comoCompromissos())); };
   setInterval(verificar, 2000);

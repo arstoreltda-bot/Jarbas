@@ -125,7 +125,30 @@ const io = { dizer: async (t) => { falado.push(t); }, porVoz: false, ouvirDeNovo
   caso("excesso", () => { const a = gastar(150); igual(a.titulo, "Excesso de gastos"); assert.match(a.texto, /acima do limite/); });
   caso("alertas desligados", () => { const c = F.cfg(); c.alertas = false; J.store.set("fin.config", c); igual(gastar(500), null); c.alertas = true; J.store.set("fin.config", c); });
   await F.executar(R("gastei 200 no mercado"), io);
-  caso("voz: alerta no lugar do saldo", () => assert.match(falado.pop(), /Anotado, senhor: Mercado, R\$\s200,00\. Alerta de excesso, senhor/));
+  caso("voz: mês já no vermelho, gasto todo além", () => assert.match(falado.pop(), /Anotado, senhor: Mercado, R\$\s200,00\. Atenção, senhor: o dinheiro livre do mês já tinha acabado.*De onde saiu essa diferença/));
+
+  /* ---------- gastou mais do que tinha: tinha 100, gastou 192 ---------- */
+  hoje = "2027-03-10";
+  J.store.set("fin.meses", Object.assign(J.store.get("fin.meses"), { "2027-03": { rendas: [{ id: "r", nome: "Salário", valor: 600 }], fixas: [{ id: "a", nome: "Aluguel", valor: 500, pago: true }], cartao: { valor: 0, pago: false }, poupanca: { valor: 0, pago: false } } }));
+  J.store.set("fin.alertas", {});
+  caso("frases de empréstimo", () => {
+    igual(R("peguei emprestado com o João"), { acao: "divida_add", gastos: [{ valor: null, descricao: "joão" }] });
+    igual(R("peguei 92 emprestado com a Ana").gastos[0], { valor: 92, descricao: "ana" });
+    igual(R("o Pedro me emprestou 50").gastos[0], { valor: 50, descricao: "pedro" });
+    igual(R("foi no cartão"), { acao: "gasto_cartao" });
+    igual(R("quanto eu devo?").filtro.foco, "devo");
+  });
+  await F.executar(R("gastei 192 no presente"), io);
+  caso("alerta: tinha 100, gastou 192", () => { const t = falado.pop(); assert.match(t, /o senhor tinha só R\$\s100,00 livres e este gasto foi de R\$\s192,00\. São R\$\s92,00 a mais do que o senhor tem/); assert.match(t, /De onde saiu essa diferença/); });
+  caso("guarda o excesso para a resposta", () => igual(F.ultimoExcesso().valor, 92));
+  await F.executar(R("peguei emprestado com o João"), io);
+  caso("vira dívida com o valor da diferença", () => { igual(F.aDevolver().map((x) => [x.nome, x.valor]), [["João", 92]]); assert.match(falado.pop(), /deve R\$\s92,00 a João/); });
+  caso("dívida aparece nas observações", () => assert.ok(F.insights("2027-03").some((i) => /deve R\$\s92,00: João/.test(i.texto))));
+  await F.executar(R("foi no cartão"), io);
+  caso("foi no cartão: sai do mês e vai para a fatura seguinte", () => { igual([F.resumo("2027-03").gasto, F.resumo("2027-04").noCartao], [0, 192]); assert.match(falado.pop(), /entra na fatura de abril/); });
+  hoje = "2027-04-06";
+  await F.executar(R("devolvi o dinheiro do João"), io);
+  caso("devolveu: quita e sai do mês", () => { igual([F.aDevolver().length, F.resumo("2027-04").gasto], [0, 92]); assert.match(falado.pop(), /Dívida quitada/); });
   console.log(`${ok} ok, ${falhas} falha(s)`);
   if (falhas) process.exitCode = 1;
 })();

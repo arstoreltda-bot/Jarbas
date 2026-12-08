@@ -172,7 +172,7 @@
     l.mes = /^\d{4}-\d{2}$/.test(l.mes || "") ? l.mes : F.mesDe(l.data);
     return l;
   };
-  const campos = (l) => ({ tipo: l.tipo, valor: l.valor, descricao: l.descricao, categoria: l.categoria, data: l.data, mes: l.mes, origem: l.origem || undefined, metaId: l.metaId || undefined });
+  const campos = (l) => ({ tipo: l.tipo, valor: l.valor, descricao: l.descricao, categoria: l.categoria, data: l.data, mes: l.mes, origem: l.origem || undefined, metaId: l.metaId || undefined, cartao: l.cartao || undefined });
   F.lancar = (l) => { const d = J.store.inserir(COL, campos(F.normalizar(l))); F.mudou(); return d; };
   F.alterar = (id, l) => { const base = F.obter(id); if (!base) return null; const n = Object.assign({}, base, l); if (l.data && l.data !== base.data && !l.mes) n.mes = ""; const d = J.store.atualizar(COL, id, campos(F.normalizar(n))); F.mudou(); return d; };
   F.remover = (id) => { J.store.remover(COL, id); F.mudou(); };
@@ -182,9 +182,10 @@
   F.resumo = function (mes) {
     const p = F.plano(mes, false) || (mes > F.mesAtual() ? previa() : null);
     const ls = F.doMes(mes);
-    const desp = ls.filter((l) => l.tipo === "despesa"), rec = ls.filter((l) => l.tipo === "receita");
+    const desp = ls.filter((l) => l.tipo === "despesa" && !l.cartao), rec = ls.filter((l) => l.tipo === "receita");
+    const noCartao = soma(ls.filter((l) => l.tipo === "despesa" && l.cartao)); // compras no crédito: entram na fatura deste mês
     const rendaPlano = p ? soma(p.rendas) : 0, receitas = soma(rec), renda = r2(rendaPlano + receitas);
-    const fixas = p ? soma(p.fixas) : 0, cartao = p ? r2(p.cartao.valor) : 0, poupanca = p ? r2(p.poupanca.valor) : 0;
+    const fixas = p ? soma(p.fixas) : 0, cartao = r2((p ? p.cartao.valor : 0) + noCartao), poupanca = p ? r2(p.poupanca.valor) : 0;
     const livre = r2(renda - fixas - cartao - poupanca), gasto = soma(desp), saldo = r2(livre - gasto);
     const per = F.periodo(mes), hoje = J.agora().data;
     const atual = hoje >= per.de && hoje <= per.ate, futuro = per.de > hoje;
@@ -201,12 +202,12 @@
     if (atual && diasPassados >= 3 && livre > 0) previsto = r2(livre - (gasto / diasPassados) * diasTotal);
     const ritmo = livre > 0 && atual ? (gasto / livre) - (diasPassados / diasTotal) : 0; // >0 = gastando mais rápido que o mês
     const aPagar = p ? p.fixas.filter((x) => !x.pago && x.valor > 0).map((x) => Object.assign({}, x, { vence: x.dia ? venceEm(mes, x.dia) : "" }))
-      .concat(!p.cartao.pago && p.cartao.valor > 0 ? [{ id: "cartao", nome: "Fatura do cartão", valor: p.cartao.valor }] : [], !p.poupanca.pago && p.poupanca.valor > 0 ? [{ id: "poupanca", nome: "Guardar na poupança", valor: p.poupanca.valor }] : []) : [];
+      .concat(!p.cartao.pago && cartao > 0 ? [{ id: "cartao", nome: "Fatura do cartão", valor: cartao }] : [], !p.poupanca.pago && p.poupanca.valor > 0 ? [{ id: "poupanca", nome: "Guardar na poupança", valor: p.poupanca.valor }] : []) : [];
     const totalContas = r2(fixas + cartao + poupanca), faltaPagar = soma(aPagar), jaPago = r2(totalContas - faltaPagar);
     const nContas = p ? p.fixas.filter((x) => x.valor > 0).length + (cartao > 0 ? 1 : 0) + (poupanca > 0 ? 1 : 0) : 0;
     const porCat = {}; desp.forEach((l) => { porCat[l.categoria] = r2((porCat[l.categoria] || 0) + l.valor); });
     return { mes, plano: p, lancs: ls, desp, rec, rendaPlano, receitas, renda, fixas, cartao, poupanca, livre, gasto, saldo, per, atual, futuro,
-      totalContas, faltaPagar, jaPago, nContas, naConta: r2(renda - jaPago - gasto), diasTotal, diasRest, diasPassados, gastoHoje, hojePode, porDia, previsto, ritmo, aPagar, porCat };
+      noCartao, totalContas, faltaPagar, jaPago, nContas, naConta: r2(renda - jaPago - gasto), diasTotal, diasRest, diasPassados, gastoHoje, hojePode, porDia, previsto, ritmo, aPagar, porCat };
   };
   /* dia de vencimento dentro do período do mês financeiro */
   function venceEm(mes, dia) {
@@ -294,6 +295,55 @@
     return { x, l };
   };
 
+  /* ================= a devolver (dinheiro emprestado) ================= */
+  F.devolver = () => J.store.get("fin.devolver", []) || [];
+  const salvarDevolver = (l) => { J.store.set("fin.devolver", l); F.mudou(); };
+  F.aDevolver = () => F.devolver().filter((x) => !x.devolvido);
+  F.addDevolver = (nome, valor, obs) => { const x = { id: J.uid(), nome: titulo(nome).slice(0, 40) || "Alguém", valor: r2(valor), obs: String(obs || "").slice(0, 60), data: J.agora().data, devolvido: false }; salvarDevolver(F.devolver().concat(x)); return x; };
+  F.removerDevolver = (id) => salvarDevolver(F.devolver().filter((x) => x.id !== id));
+  F.acharDevolver = function (nome) {
+    const n = sa(nome).replace(/^(ao |a |o |pro |pra |para o |para a |do |da |de )/, ""); const ls = F.aDevolver(); if (!ls.length) return null;
+    if (!n) return ls.length === 1 ? ls[0] : null;
+    return ls.find((x) => sa(x.nome) === n) || ls.find((x) => sa(x.nome).includes(n) || n.includes(sa(x.nome))) || null;
+  };
+  /* devolveu: sai do dinheiro do mês, como um gasto */
+  F.devolverOk = function (id, valor) {
+    const x = F.devolver().find((y) => y.id === id); if (!x) return null;
+    const v = valor > 0 ? r2(valor) : x.valor;
+    const l = F.lancar({ tipo: "despesa", valor: v, descricao: `Devolvi a ${x.nome}`, categoria: "Família e ajudas" });
+    const resto = r2(x.valor - v);
+    salvarDevolver(F.devolver().map((y) => (y.id === id ? Object.assign({}, y, resto > 0.009 ? { valor: resto } : { devolvido: true, devolvidoEm: l.data }) : y)));
+    return { x, l, resto: resto > 0.009 ? resto : 0 };
+  };
+  /* compra no cartão de crédito: sai deste mês e vai para a fatura do mês seguinte */
+  F.passarParaCartao = function (lancId) {
+    const l = F.obter(lancId); if (!l || l.tipo !== "despesa") return null;
+    const prox = F.addMes(l.mes || F.mesDe(l.data), 1);
+    J.store.atualizar(COL, lancId, { cartao: true, mes: prox }); F.mudou();
+    return { l, prox };
+  };
+
+  /* ================= gasto acima do que o senhor tem ================= */
+  F.checarExcesso = function (l) {
+    if (!l || l.tipo !== "despesa" || l.categoria === "Guardado" || l.cartao || !F.alertasLigados()) return null;
+    const mes = F.mesAtual(); if ((l.mes || F.mesDe(l.data)) !== mes) return null;
+    const rs = F.resumo(mes); if (!rs.plano || rs.saldo > -0.5) return null;
+    const excesso = r2(Math.min(l.valor, -rs.saldo)), tinha = r2(Math.max(0, rs.saldo + l.valor));
+    J.store.set("fin.excesso", { lancId: l.id, valor: excesso, total: l.valor, data: J.agora().data });
+    /* os avisos de nível ficam como já dados (este é mais forte) */
+    const todos = J.store.get("fin.alertas", {}) || {}, st = todos[mes] || { niveis: [] }, usado = (rs.gasto / rs.livre) * 100;
+    st.niveis = NIVEIS.filter((n) => usado >= n || st.niveis.includes(n)); st.diaEm = st.ritmoEm = J.agora().data; todos[mes] = st; J.store.set("fin.alertas", todos);
+    const texto = tinha > 0
+      ? `Atenção, senhor: o senhor tinha só ${F.brl(tinha)} livres e este gasto foi de ${F.brl(l.valor)}. São ${F.brl(excesso)} a mais do que o senhor tem neste mês.`
+      : `Atenção, senhor: o dinheiro livre do mês já tinha acabado, então este gasto de ${F.brl(l.valor)} foi todo além do que o senhor tem${-rs.saldo > excesso + 0.5 ? `; no total, o mês já está ${F.brl(-rs.saldo)} no vermelho` : ""}.`;
+    const a = { nivel: 5, tom: "neg", titulo: "Gasto acima do que o senhor tem", texto, pergunta: "De onde saiu essa diferença? Pode me dizer: \"peguei emprestado com fulano\", \"foi no cartão\" ou \"tirei da poupança\".", excesso, lancId: l.id };
+    if (J.avisos && J.avisos.ativo && J.avisos.ativo()) J.avisos.publicar({ titulo: "Jarbas · " + a.titulo, texto: a.texto, prioridade: 5 }).catch(() => {});
+    return a;
+  };
+  /* o último excesso (para "peguei emprestado", "foi no cartão", "tirei da poupança" logo depois) */
+  const ultimoExcesso = () => { const e = J.store.get("fin.excesso", null); return e && e.data === J.agora().data && F.obter(e.lancId) ? e : null; };
+  F.ultimoExcesso = ultimoExcesso;
+
   /* ================= o que o Jarbas observa ================= */
   F.insights = function (mes) {
     const rs = F.resumo(mes), out = [], hoje = J.agora().data;
@@ -334,6 +384,8 @@
     /* Uber e afins: muitos gastos pequenos repetidos */
     const ub = rs.desp.filter((l) => /\b(uber|99|taxi)\b/.test(sa(l.descricao)));
     if (ub.length >= 3) add("info", "🚗", `Foram ${ub.length} corridas de Uber/99 este mês, ${F.brl(soma(ub))} no total.`);
+    const dev = F.aDevolver();
+    if (dev.length && rs.atual) add(dev.some((x) => x.data < rs.per.de) ? "alerta" : "info", "🧾", `O senhor deve ${F.brl(soma(dev))}: ${dev.slice(0, 3).map((x) => `${x.nome} (${F.brl(x.valor)}, desde ${fmtD(x.data)})`).join(", ")}.${dev.some((x) => x.data < rs.per.de) ? " O salário já caiu: bom momento para devolver." : ""}`);
     const pend = F.aReceber();
     if (pend.length && rs.atual) add("info", "🤝", `O senhor tem ${F.brl(soma(pend))} a receber: ${pend.slice(0, 3).map((x) => `${x.nome} (${F.brl(x.valor)})`).join(", ")}.`);
     const ordem = { neg: 0, alerta: 1, bom: 2, info: 3 };
@@ -388,14 +440,27 @@
     return a;
   };
   /* gasto lançado pela tela: o Jarbas mostra o aviso e fala */
-  function alertaDaTela() { const a = F.checarAlerta(); if (a && J.ui && J.ui.alertaFin) J.ui.alertaFin(a, true); }
+  function alertaDaTela(l) {
+    const ex = l ? F.checarExcesso(l) : null;
+    if (ex) { if (J.ui && J.ui.alertaFin) J.ui.alertaFin(Object.assign({}, ex, { fala: ex.texto + " " + ex.pergunta }), true); setTimeout(() => abrirExcesso(ex), 300); return; }
+    const a = F.checarAlerta(); if (a && J.ui && J.ui.alertaFin) J.ui.alertaFin(a, true);
+  }
 
   /* ================= avisos de contas (app ntfy, às 9h do vencimento) ================= */
   const seqConta = (mes, id) => `fin-${mes}-${id}`.replace(/[^\w-]/g, "");
   F.agendarContas = async function () {
     const S = J.avisos; if (!S || !S.ativo || !S.ativo()) return;
-    const mes = F.mesAtual(), p = F.plano(mes, false); if (!p) return;
+    const mes = F.mesAtual();
     const feitos = J.store.get("fin.avisos", {}), agora = Date.now();
+    /* dívidas: lembrete às 9h do próximo dia de salário */
+    const dev = F.aDevolver();
+    if (dev.length) {
+      const prox = F.periodo(F.addMes(mes, 1)).de, seq = `fin-devolver-${prox}`.replace(/[^\w-]/g, ""), quando = J.instante(prox, "09:00");
+      if (!feitos[seq] && quando - agora > 15000 && quando - agora < 3 * 86400000 - 600000) {
+        try { await S.publicar({ titulo: "Salário caiu: dinheiro a devolver", texto: `Senhor, lembrete de devolver ${dev.map((x) => `${F.brl(x.valor)} a ${x.nome}`).join(", ")}.`, quando, seq, prioridade: 4 }); feitos[seq] = quando; J.store.set("fin.avisos", feitos); } catch (e) { console.warn(e); }
+      }
+    }
+    const p = F.plano(mes, false); if (!p) return;
     for (const x of p.fixas) {
       if (x.pago || !x.dia || !(x.valor > 0)) continue;
       const seq = seqConta(mes, x.id); if (feitos[seq]) continue;
@@ -435,6 +500,7 @@
       eventuais: F.cfg().eventuais.map((x) => x.nome),
       cofrinhos: ["Poupança"].concat(F.metas().map((m) => m.nome)),
       aReceber: F.aReceber().map((x) => ({ nome: x.nome, valor: x.valor })),
+      aDevolver: F.aDevolver().map((x) => ({ nome: x.nome, valor: x.valor })),
       ultimos: F.lista().slice(0, 15).map((l) => ({ id: l.id, data: l.data, descricao: l.descricao, valor: l.valor, tipo: l.tipo })),
       livreParaGastar: rs.livre, gastoNoMes: rs.gasto, saldo: rs.saldo, podeGastarHoje: rs.hojePode,
     };
@@ -445,6 +511,9 @@
 - "conta_paga": ele pagou uma conta FIXA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou.
 - "conta_alterar": o VALOR de uma conta fixa, da renda, do cartão ou da poupança mudou daqui para frente ("a conta da Claro aumentou para 90", "o convênio agora é 380", "meu salário agora é 2100", "a fatura do cartão veio 650"), ou ele quer adicionar/tirar uma conta fixa. "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas ou rendas (ex.: Claro/celular → a conta de celular da lista),"valor": número,"nova": true só se ele pedir para ADICIONAR conta que não existe,"remover": true se pedir para tirar}. Vale para este mês e os próximos.
 - "meta_guardar": ele guardou dinheiro num cofrinho/objetivo ("guardei 170 pro casamento do Victor", "coloquei 50 na reserva da viagem"): "gastos" = [{"valor":número,"descricao":"nome do cofrinho (de CONTEXTO.financas.cofrinhos se existir)"}]. "desfazer": true se ele TIROU dinheiro do cofrinho.
+- "divida_add": ele pegou dinheiro emprestado ("peguei 92 emprestado com o João", "o João me emprestou 50"): "gastos" = [{"valor":número ou null,"descricao":"com quem"}].
+- "divida_ok": ele devolveu dinheiro que devia ("devolvi o dinheiro do João"): "conta" = {"nome":"quem","valor":número ou null}.
+- "gasto_cartao": o último gasto foi no cartão de crédito ("foi no cartão", "passei no crédito").
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
 - "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
@@ -490,6 +559,19 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const c = F.acharConta(F.mesAtual(), g[1]);
       if (c && (c.id !== "poupanca" || /guard|poupanca/.test(t))) return { acao: "conta_paga", conta: { nome: c.nome, valor: null } };
     }
+    /* depois de um gasto acima do saldo: de onde veio a diferença */
+    if ((g = tl.match(new RegExp("^(?:eu )?(?:peguei|pedi)(?: " + NUM + ")?(?: reais)? emprestado(?: " + NUM + ")?(?: (?:com|do|da|de|ao|a|o)\\s+(.+))?$")))) {
+      const v = g[1] ? valorDe(g[1], g[2]) : g[3] ? valorDe(g[3], g[4]) : null;
+      return { acao: "divida_add", gastos: [{ valor: v, descricao: (g[5] || "").replace(/^(o|a|os|as|seu|sua|meu|minha)\s+/, "") }] };
+    }
+    if ((g = tl.match(new RegExp("^(?:o |a )?(.+?) (?:me emprestou|emprestou)\\s+" + NUM)))) return { acao: "divida_add", gastos: [{ valor: valorDe(g[2], g[3]), descricao: g[1] }] };
+    if (/^(foi|passei|paguei|coloquei|botei)( n[oa]| pelo)? (cartao|credito|cartao de credito)$|^(foi )?no (cartao|credito)$/.test(t)) return { acao: "gasto_cartao" };
+    if (/^(tirei|peguei|usei)( (o dinheiro|a diferenca))? d[ao]s? (poupanca|reserva|cofrinho)$/.test(t) && ultimoExcesso()) return { acao: "meta_guardar", gastos: [{ valor: ultimoExcesso().valor, descricao: "poupança" }], desfazer: true };
+    if ((g = t.match(/^(?:ja )?(?:devolvi|paguei)(?: o dinheiro| os? \d+(?:[.,]\d{1,2})?(?: reais)?)? (?:ao|a|o|pro|pra|para o|para a|do|da|de) (.+)$/)) && F.acharDevolver(g[1])) {
+      const v = t.match(/(\d+(?:[.,]\d{1,2})?)/);
+      return { acao: "divida_ok", conta: { nome: g[1], valor: v ? F.num(v[1]) : null } };
+    }
+    if (/^(quanto|o que|pra quem|para quem|quem) (eu )?(devo|tenho (que|pra|para|a) devolver)/.test(t)) return { acao: "financas_ver", filtro: { foco: "devo" } };
     /* "posso gastar 120 num tênis?" */
     if ((g = t.match(/^(?:eu )?(?:posso|consigo|da pra|da para|daria pra|daria para|tenho como) (?:gastar|comprar|pagar|torrar)\b.*?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)))
       return { acao: "financas_ver", filtro: { foco: "simular", valor: F.num(g[1]) } };
@@ -514,7 +596,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   };
 
   /* ================= executar o que o cérebro decidiu ================= */
-  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok"];
+  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao"];
   F.trata = (a) => F.ACOES.includes(a);
   const diaTxt = (d) => { const hoje = J.agora().data; return d === hoje ? "" : d === J.addDias(hoje, -1) ? ", ontem" : `, em ${fmtD(d)}`; };
   function fraseSaldo(rs) {
@@ -551,7 +633,10 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         else if (feitos.length) partes.push(`Anotei ${feitos.length} lançamentos, senhor: ${feitos.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}. Total de ${F.brl(soma(feitos))}.`);
         if (pagas.length) partes.push(`${feitos.length ? "E marquei" : "Pronto, senhor. Marquei"} como paga${pagas.length > 1 ? "s" : ""} a conta fixa ${pagas.map((c) => `${c.nome} (${F.brl(c.valor)})`).join(" e ")}.`);
         if (recebidos.length) partes.push(`${feitos.length || pagas.length ? "E" : "Pronto, senhor:"} ${recebidos.map((o) => `${o.x.nome} pagou ${F.brl(o.l.valor)}`).join("; ")}. Já entrou no mês.`);
-        const al = feitos.some((l) => l.tipo === "despesa") ? F.checarAlerta() : null;
+        const ultD = feitos.filter((l) => l.tipo === "despesa").pop();
+        const ex = ultD ? F.checarExcesso(ultD) : null;
+        if (ex) { if (J.ui && J.ui.alertaFin) J.ui.alertaFin(ex, false); setTimeout(() => abrirExcesso(ex), 400); await dizer(partes.join(" ") + " " + ex.texto + " " + ex.pergunta); return io.porVoz && io.ouvirDeNovo && io.ouvirDeNovo(); }
+        const al = ultD ? F.checarAlerta() : null;
         if (al && J.ui && J.ui.alertaFin) J.ui.alertaFin(al, false);
         return dizer(partes.join(" ") + (al ? " " + al.texto : fraseSaldo(F.resumo(mes))));
       }
@@ -582,6 +667,27 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const antes = it.qual === "cartao" || it.qual === "poupanca" ? (F.plano(mes, false) || {})[it.qual] && F.plano(mes, false)[it.qual].valor : it.valor;
         F.definirItem(mes, { qual: it.qual, id: it.id, nomeAnt: it.nome, nome: it.nome, valor: v }, true);
         return dizer(`Anotado, senhor: ${it.nome} ${antes != null && antes !== v ? `passou de ${F.brl(antes)} para ${F.brl(v)}` : `agora é ${F.brl(v)}`}, neste mês e nos próximos.` + fraseSaldo(F.resumo(mes)));
+      }
+      case "divida_add": {
+        const g = (Array.isArray(r.gastos) ? r.gastos : [])[0] || {}, e = ultimoExcesso();
+        const v = F.num(g.valor) > 0 ? F.num(g.valor) : e ? e.valor : 0;
+        if (!(v > 0)) return dizer("Quanto o senhor pegou emprestado, e com quem?");
+        const x = F.addDevolver(g.descricao || "Alguém", v);
+        if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha();
+        return dizer(`Anotado, senhor: o senhor deve ${F.brl(x.valor)}${g.descricao ? ` a ${x.nome}` : ""}. Fica em Contas, em "A devolver", e no dia do salário eu lembro o senhor de devolver.${g.descricao ? "" : " Se quiser, diga com quem foi."}`);
+      }
+      case "divida_ok": {
+        const x = F.acharDevolver((r.conta && r.conta.nome) || "");
+        if (!x) return dizer("Não achei essa dívida, senhor.");
+        const o = F.devolverOk(x.id, r.conta && F.num(r.conta.valor));
+        return dizer(`Muito bem, senhor: devolvidos ${F.brl(o.l.valor)} a ${o.x.nome}.${o.resto ? ` Ainda faltam ${F.brl(o.resto)}.` : " Dívida quitada."}` + fraseSaldo(F.resumo(mes)));
+      }
+      case "gasto_cartao": {
+        const e = ultimoExcesso(), id = (e && e.lancId) || (F.lista().find((l) => l.tipo === "despesa" && !l.cartao) || {}).id;
+        const o = id ? F.passarParaCartao(id) : null;
+        if (!o) return dizer("Qual gasto foi no cartão, senhor?");
+        if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha();
+        return dizer(`Certo, senhor: ${o.l.descricao}, ${F.brl(o.l.valor)}, foi no cartão. Saiu dos gastos deste mês e entra na fatura de ${F.nomeMes(o.prox).toLowerCase()}.` + fraseSaldo(F.resumo(mes)));
       }
       case "meta_guardar": {
         const g = (Array.isArray(r.gastos) ? r.gastos : [])[0];
@@ -626,6 +732,11 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const ms = F.metas(), pp = F.saldoPoupanca(), tot = F.totalGuardado();
       if (!tot && !ms.length) return "Ainda não há nada guardado registrado, senhor. Quando guardar, é só me dizer: \"guardei 100 na poupança\".";
       return `O senhor tem ${F.brl(tot)} guardados: poupança, ${F.brl(pp)}${ms.map((m) => `; ${m.nome}, ${F.brl(F.saldoMeta(m.id))}${m.alvo ? ` de ${F.brl(m.alvo)}` : ""}`).join("")}${F.guardadoAvulso() ? `; outros guardados, ${F.brl(F.guardadoAvulso())}` : ""}.`;
+    }
+    if (foco === "devo") {
+      const ls = F.aDevolver();
+      if (!ls.length) return "O senhor não deve nada a ninguém, senhor. Muito bem.";
+      return `O senhor deve ${F.brl(soma(ls))}: ${ls.map((x) => `${x.nome}, ${F.brl(x.valor)} (desde ${fmtD(x.data)})`).join("; ")}.`;
     }
     if (foco === "receber") {
       const ls = F.aReceber();
@@ -919,7 +1030,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!(v > 0)) { valor.focus(); J.ui.toast("Digite o valor, senhor"); return; }
       const outroMes = mesSel === F.mesAtual() ? {} : { data: F.periodo(mesSel).de, mes: mesSel };
       const l = F.lancar(Object.assign({ valor: v, descricao: desc.value }, outroMes));
-      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`); alertaDaTela();
+      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`); alertaDaTela(l);
     } }, valor, desc, el("button", { class: "mais", type: "submit", "aria-label": "Lançar gasto", html: ICO.mais }));
   }
   /* para onde vai a renda: a conta da planilha em uma barra */
@@ -964,6 +1075,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         rs.aPagar.length ? el("div", { class: "grupo" }, ...rs.aPagar.slice().sort((a, b) => (a.vence || "9").localeCompare(b.vence || "9")).slice(0, 4).map((x) => linhaConta(x))) : null,
         rs.aPagar.length > 4 ? el("button", { class: "ligacao", type: "button", text: `Ver todas (${rs.aPagar.length})`, onclick: () => irAba("contas") }) : null));
     }
+    const dev = F.aDevolver();
+    if (dev.length && rs.atual) out.push(secao(h3Dupla("A devolver", F.brl(soma(dev))), el("div", { class: "grupo" }, ...dev.map(linhaDevolver))));
     const rec = F.aReceber();
     if (rec.length && rs.atual) out.push(secao(h3Dupla("A receber", F.brl(soma(rec))), el("div", { class: "grupo" }, ...rec.map(linhaReceber))));
     out.push(destino(rs));
@@ -977,7 +1090,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const rec = l.tipo === "receita";
     return el("button", { class: "linha fn-linha", type: "button", onclick: () => abrirLanc(l) },
       el("span", { class: "fn-ico", text: rec ? "💰" : F.icone(l.categoria) }),
-      el("div", { class: "rot" }, l.descricao, el("small", { text: `${fmtD(l.data)} · ${l.categoria}` })),
+      el("div", { class: "rot" }, l.descricao, el("small", { text: `${fmtD(l.data)} · ${l.categoria}${l.cartao ? " · no cartão (fatura de " + F.nomeMes(l.mes, true).toLowerCase() + ")" : ""}` })),
       el("span", { class: "fn-v" + (rec ? " pos" : ""), text: (rec ? "+" : "") + F.brl(l.valor) }));
   }
   function linhaConta(x) {
@@ -992,6 +1105,12 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       el("button", { class: "rot fn-rot-btn", type: "button", onclick: () => (x.id === "cartao" || x.id === "poupanca" ? abrirValorEspecial(x.id) : abrirItem("fixas", x)) }, x.nome, el("small", { text: sub })),
       valorTxt(x.valor));
   }
+  function linhaDevolver(x) {
+    return el("div", { class: "linha fn-conta" },
+      el("button", { class: "tf-check", type: "button", "aria-label": "Marcar como devolvido", html: ICO.ok, onclick: () => { F.devolverOk(x.id); J.vibrar(12); J.ui.toast(`Devolvido a ${x.nome}`); } }),
+      el("button", { class: "rot fn-rot-btn", type: "button", onclick: () => abrirDevolver(x) }, x.nome, el("small", { text: `Emprestado em ${fmtD(x.data)}` })),
+      valorTxt(x.valor, "neg"));
+  }
   function linhaReceber(x) {
     return el("div", { class: "linha fn-conta" },
       el("button", { class: "tf-check", type: "button", "aria-label": "Marcar como recebido", html: ICO.ok, onclick: () => { F.receberOk(x.id); J.vibrar(12); J.ui.toast(`Recebido de ${x.nome}`); } }),
@@ -1002,14 +1121,14 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   /* ---------- Gastos ---------- */
   function telaGastos(rs) {
     let ls = rs.lancs;
-    const desp0 = ls.filter((l) => l.tipo === "despesa");
+    const desp0 = ls.filter((l) => l.tipo === "despesa" && !l.cartao);
     const cats = Object.entries(rs.porCat).sort((a, b) => b[1] - a[1]);
     if (filtroCat && !rs.porCat[filtroCat]) filtroCat = "";
     if (filtroCat) ls = ls.filter((l) => l.categoria === filtroCat);
     const b = sa(busca); if (b) ls = ls.filter((l) => sa(l.descricao).includes(b));
     const out = [];
     if (!rs.futuro) out.push(lancamentoRapido());
-    const desp = ls.filter((l) => l.tipo === "despesa");
+    const desp = ls.filter((l) => l.tipo === "despesa" && !l.cartao);
     const media = rs.diasPassados ? r2(soma(desp0) / rs.diasPassados) : 0;
     out.push(el("div", { class: "card fx-gtot" },
       el("div", {}, el("small", { text: filtroCat || b ? "Total filtrado" : "Total gasto no mês" }), el("b", { text: F.brl(soma(desp)) })),
@@ -1054,6 +1173,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     out.push(sec("Cartão e poupança", r2(rs.cartao + rs.poupanca), [linhaConta({ id: "cartao", nome: "Fatura do cartão", valor: p.cartao.valor, pago: p.cartao.pago }), linhaConta({ id: "poupanca", nome: "Guardar na poupança", valor: p.poupanca.valor, pago: p.poupanca.pago })]));
     const rec = F.aReceber();
     out.push(sec("A receber", soma(rec), rec.map(linhaReceber), add("Alguém vai me pagar", () => abrirReceber())));
+    const dev = F.aDevolver();
+    out.push(sec("A devolver", soma(dev), dev.map(linhaDevolver), add("Peguei emprestado", () => abrirDevolver())));
     const ev = F.cfg().eventuais;
     out.push(secao("Atalhos de gastos de vez em quando", el("div", { class: "grupo" }, ...ev.map((e, i) => el("button", { class: "linha fn-linha", type: "button", onclick: () => abrirAtalho(e, i) }, el("span", { class: "fn-ico", text: F.icone(F.categorizar(e.nome)) }), el("div", { class: "rot", text: e.nome }), valorTxt(e.valor))),
       add("Novo atalho", () => abrirAtalho()))));
@@ -1182,8 +1303,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!(v > 0)) { aviso.hidden = false; aviso.textContent = "Digite o valor."; return; }
       const novo = { tipo: tipo.value, valor: v, descricao: desc.value, categoria: tipo.value === "receita" ? "" : cat.value, data: data.value };
       if (!editando && mesSel && mesSel !== F.mesDe(data.value) && data.value >= per.de && data.value <= per.ate) novo.mes = mesSel;
-      if (editando) F.alterar(l.id, novo); else F.lancar(novo);
-      if (novo.tipo === "despesa") setTimeout(alertaDaTela, 300);
+      const feito = editando ? F.alterar(l.id, novo) : F.lancar(novo);
+      if (!editando && novo.tipo === "despesa") setTimeout(() => alertaDaTela(feito), 300);
       J.ui.fecharFolha(); J.ui.toast(editando ? "Alterado" : "Lançado");
     };
     J.ui.abrirFolha(editando ? "Lançamento" : "Novo lançamento", f);
@@ -1233,6 +1354,46 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       J.ui.fecharFolha(); J.ui.toast("Salvo");
     };
     J.ui.abrirFolha(id === "cartao" ? "Fatura do cartão" : "Poupança do mês", f);
+  }
+  /* gasto acima do que o senhor tem: de onde veio a diferença? */
+  function abrirExcesso(ex) {
+    const l = F.obter(ex.lancId); if (!l) return;
+    const corpo = el("div", { class: "form" });
+    const fim = (txt) => { J.ui.fecharFolha(); J.ui.toast(txt); };
+    const nome = el("input", { type: "text", placeholder: "Com quem? Ex.: João", maxlength: 40 });
+    const valor = inValor(ex.excesso);
+    const emp = el("div", { class: "form fx-exc-emp", hidden: true }, el("div", { class: "duas" }, campo("Com quem", nome), campo("Quanto (R$)", valor)),
+      el("button", { class: "btn primario", type: "button", text: "Anotar dívida", onclick: () => { const v = F.num(valor.value); if (!(v > 0)) return; const x = F.addDevolver(nome.value || "Alguém", v); fim(`Anotado: deve ${F.brl(x.valor)} a ${x.nome}`); } }));
+    const opc = (ico, txt, sub, fn) => el("button", { class: "linha fn-linha", type: "button", onclick: fn }, el("span", { class: "fn-ico", text: ico }), el("div", { class: "rot" }, txt, el("small", { text: sub })));
+    const cofres = [{ id: "poupanca", nome: "Poupança", saldo: F.saldoPoupanca() }].concat(F.metas().map((m) => ({ id: m.id, nome: m.nome, saldo: F.saldoMeta(m.id) }))).filter((c) => c.saldo >= ex.excesso);
+    corpo.append(
+      el("p", { class: "fx-exc-txt", text: ex.texto }),
+      el("p", { class: "fn-dica", text: `De onde saíram os ${F.brl(ex.excesso)} a mais?` }),
+      el("div", { class: "grupo" },
+        opc("🤝", "Peguei emprestado", "Anoto como dívida e lembro no dia do salário", () => { emp.hidden = false; setTimeout(() => nome.focus(), 100); }),
+        opc("💳", "Foi no cartão de crédito", `${l.descricao} sai deste mês e entra na próxima fatura`, () => { const o = F.passarParaCartao(l.id); fim(`No cartão: entra na fatura de ${F.nomeMes(o.prox).toLowerCase()}`); }),
+        ...cofres.map((c) => opc("🐷", `Tirei do cofrinho ${c.nome}`, `Tem ${F.brl(c.saldo)}; volta ${F.brl(ex.excesso)} para o mês`, () => { F.guardar(c.id, ex.excesso, true); fim(`Retirado de ${c.nome}`); })),
+        opc("✋", "Deixar assim", "O mês fica no vermelho; eu sigo avisando", () => J.ui.fecharFolha())),
+      emp);
+    J.ui.abrirFolha("Gasto acima do que o senhor tem", corpo);
+  }
+  function abrirDevolver(x) {
+    x = x || {}; const editando = !!x.id;
+    const f = el("form", { class: "form", autocomplete: "off" });
+    const nome = el("input", { type: "text", value: x.nome || "", placeholder: "Quem emprestou? Ex.: João", maxlength: 40 });
+    const valor = inValor(x.valor);
+    f.append(el("div", { class: "duas" }, campo("Quem", nome), campo("Valor (R$)", valor)));
+    const botoes = el("div", { class: "botoes" });
+    if (editando) botoes.append(botaoApagar(() => { F.removerDevolver(x.id); J.ui.fecharFolha(); }), el("button", { class: "btn", type: "button", text: "Devolvi", onclick: () => { F.devolverOk(x.id); J.ui.fecharFolha(); J.ui.toast("Dívida quitada"); } }));
+    botoes.append(el("button", { class: "btn primario", type: "submit", text: editando ? "Salvar" : "Anotar" }));
+    f.append(botoes);
+    f.onsubmit = (e) => {
+      e.preventDefault(); const v = F.num(valor.value); if (!(v > 0) || !nome.value.trim()) { J.ui.toast("Diga quem e quanto, senhor"); return; }
+      if (editando) { J.store.set("fin.devolver", F.devolver().map((y) => (y.id === x.id ? Object.assign({}, y, { nome: titulo(nome.value), valor: v }) : y))); F.mudou(); }
+      else F.addDevolver(nome.value, v);
+      J.ui.fecharFolha();
+    };
+    J.ui.abrirFolha(editando ? "A devolver" : "Peguei emprestado", f);
   }
   function abrirReceber(x) {
     x = x || {}; const editando = !!x.id;
