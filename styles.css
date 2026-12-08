@@ -476,3 +476,5 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .fn-conta-linha.sub.neg b{color:var(--perigo)}
 .fx-painel .fx-met b,.fx-painel .fx-met b.alerta{font-size:13.5px}
 .fx-painel .fx-met{padding:8px}
+.fx-exc-txt{margin:0;font-size:15.5px;line-height:1.45;color:var(--tinta);background:rgba(255,122,115,.1);border:1px solid rgba(255,122,115,.35);border-radius:14px;padding:12px 14px}
+.fx-exc-emp[hidden]{display:none}
