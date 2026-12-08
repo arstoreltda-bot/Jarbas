@@ -249,7 +249,49 @@
      + o ajuste do saldo real. Os outros cofrinhos somam os lançamentos "Guardado" ligados a eles. */
   F.metas = () => J.store.get("fin.metas", []) || [];
   const salvarMetas = (l) => { J.store.set("fin.metas", l); F.mudou(); };
-  F.criarMeta = (nome, alvo) => { const m = { id: J.uid(), nome: titulo(nome).slice(0, 40), alvo: r2(alvo) || 0, criadaEm: J.agora().data }; salvarMetas(F.metas().concat(m)); return m; };
+  F.criarMeta = (nome, alvo, plano) => { const m = Object.assign({ id: J.uid(), nome: titulo(nome).slice(0, 40), alvo: r2(alvo) || 0, criadaEm: J.agora().data }, plano ? F.normPlanoMeta(plano) : {}); salvarMetas(F.metas().concat(m)); return m; };
+  /* ---------- simulador: guardar X por mês, por N meses, com rendimento estimado ---------- */
+  /* rendimento (estimativas editáveis, % ao mês): poupança = 0,5% + TR; CDB 100% do CDI ≈ Selic/12, antes do imposto */
+  F.TAXAS = [["sem", "Sem rendimento", 0], ["poup", "Poupança (~0,65% ao mês)", 0.65], ["cdb", "CDB 100% do CDI (~1,05% ao mês, antes do IR)", 1.05], ["outra", "Outra taxa", null]];
+  /* juros só a partir do mês "jurosDesde" (1 = desde o primeiro mês) */
+  F.simular = function ({ mensal = 0, meses = 12, taxa = 0, inicial = 0, jurosDesde = 1 }) {
+    const i = (Number(taxa) || 0) / 100, n = Math.max(0, Math.min(600, Math.round(meses) || 0)), P = Number(mensal) || 0;
+    let tot = Number(inicial) || 0; const serie = [];
+    for (let k = 1; k <= n; k++) { tot = tot * (1 + (k > jurosDesde ? i : 0)) + P; /* rende sobre o que já estava guardado no mês anterior */ serie.push({ k, dep: r2((Number(inicial) || 0) + P * k), tot: r2(tot) }); }
+    const depositado = r2((Number(inicial) || 0) + P * n);
+    return { mensal: r2(P), meses: n, taxa: Number(taxa) || 0, depositado, total: r2(tot), juros: r2(tot - depositado), serie };
+  };
+  /* quanto por mês para chegar no alvo */
+  F.mensalPara = function (alvo, meses, taxa, inicial = 0) {
+    const i = (Number(taxa) || 0) / 100, n = Math.max(1, Math.round(meses)), falta = alvo - inicial * Math.pow(1 + i, n);
+    if (falta <= 0) return 0;
+    return Math.ceil((i ? (falta * i) / (Math.pow(1 + i, n) - 1) : falta / n) * 100) / 100;
+  };
+  F.mesesPara = function (alvo, mensal, taxa, inicial = 0) {
+    if (!(mensal > 0)) return Infinity;
+    for (let n = 1; n <= 600; n++) if (F.simular({ mensal, meses: n, taxa, inicial }).total >= alvo - 0.005) return n;
+    return Infinity;
+  };
+  F.normPlanoMeta = (p) => ({ mensal: r2(p.mensal) || 0, meses: Math.max(0, Math.round(p.meses) || 0), taxa: Number(p.taxa) || 0, taxaDesde: Number(p.taxa) > 0 ? p.taxaDesde || F.mesAtual() : "", inicio: p.inicio || F.mesAtual() });
+  const difMeses = (a, b) => { const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number); return (y2 - y1) * 12 + (m2 - m1); };
+  /* como está a meta em relação ao plano */
+  F.planoMeta = function (m) {
+    if (!m || !(m.mensal > 0) || !(m.meses > 0)) return null;
+    const ini = m.inicio || F.mesAtual(), [y1, m1] = ini.split("-").map(Number), [y2, m2] = F.mesAtual().split("-").map(Number);
+    const decorridos = Math.max(0, Math.min(m.meses, (y2 - y1) * 12 + (m2 - m1) + 1));
+    const jd = m.taxa > 0 ? Math.max(1, difMeses(ini, m.taxaDesde || ini) + 1) : 1;
+    const sim = F.simular({ mensal: m.mensal, meses: m.meses, taxa: m.taxa, jurosDesde: jd }), saldo = F.saldoMeta(m.id), previsto = r2(m.mensal * decorridos);
+    /* projeção: do saldo de hoje em diante, com as parcelas que faltam e o rendimento */
+    const faltam = Math.max(0, m.meses - decorridos);
+    const proj = F.simular({ mensal: m.mensal, meses: faltam, taxa: m.taxa, inicial: saldo, jurosDesde: 0 });
+    sim.projecao = faltam ? proj.total : saldo;
+    return { sim, fim: F.addMes(ini, m.meses - 1), decorridos, previsto, saldo, dif: r2(saldo - previsto), faltaMeses: m.meses - decorridos };
+  };
+  F.marco = function (antes, depois, alvo) { if (!(alvo > 0)) return 0; return [100, 75, 50, 25].find((p) => antes < (alvo * p) / 100 && depois >= (alvo * p) / 100) || 0; };
+  const fraseMarco = (mc, m) => (mc === 100 ? ` 🎉 Parabéns, senhor: a meta ${m.nome} foi alcançada!` : mc ? ` 🎉 Marco de ${mc}% da meta ${m.nome} alcançado. Continue assim, senhor!` : "");
+  F.fraseMarco = fraseMarco;
+  const mesAno = (mes) => `${J.MESES[Number(mes.slice(5)) - 1].slice(0, 3)}/${mes.slice(2, 4)}`;
+  F.mesAno = mesAno;
   F.alterarMeta = (id, d) => salvarMetas(F.metas().map((m) => (m.id === id ? Object.assign({}, m, d) : m)));
   F.removerMeta = (id) => { salvarMetas(F.metas().filter((m) => m.id !== id)); J.store.salvarLista(COL, J.store.lista(COL).map((l) => (l.metaId === id ? Object.assign({}, l, { metaId: undefined }) : l))); F.mudou(); };
   F.acharMeta = function (nome) {
@@ -257,11 +299,26 @@
     if (!n) return null;
     if (/^(poupanca|minha poupanca|poupanca alison)$/.test(n)) return { id: "poupanca", nome: "Poupança" };
     const ls = F.metas();
-    return ls.find((m) => sa(m.nome) === n) || ls.find((m) => sa(m.nome).includes(n) || n.includes(sa(m.nome))) ||
+    const pal = (x, y) => new RegExp("(^|\\s)" + y.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|\\s)").test(x); // palavra inteira: "casa" não é "casamento"
+    return ls.find((m) => sa(m.nome) === n) || ls.find((m) => pal(sa(m.nome), n) || pal(n, sa(m.nome))) ||
       ls.find((m) => sa(m.nome).split(/\s+/).filter((w) => w.length >= 4).some((w) => n.split(/\s+/).includes(w))) || null;
   };
   const movsMeta = (id) => J.store.lista(COL).filter((l) => l.metaId === id);
-  F.saldoMeta = (id) => r2(movsMeta(id).reduce((s, l) => s + (l.tipo === "receita" ? -l.valor : l.valor), 0));
+  F.depositadoMeta = (id) => r2(movsMeta(id).reduce((s, l) => s + (l.tipo === "receita" ? -l.valor : l.valor), 0));
+  /* com taxa: rende no fim de cada mês já fechado, a partir do mês em que a taxa foi ligada (não é retroativo) */
+  F.saldoMeta = function (id) {
+    const m = F.metas().find((x) => x.id === id);
+    if (!m || !(m.taxa > 0) || !m.taxaDesde) return F.depositadoMeta(id);
+    const movs = movsMeta(id), atual = F.mesAtual(), i = m.taxa / 100;
+    const mesesMov = movs.map((l) => l.mes || F.mesDe(l.data)).sort();
+    let mes = mesesMov[0] && mesesMov[0] < m.taxaDesde ? mesesMov[0] : m.taxaDesde, bal = 0;
+    for (let guard = 0; mes <= atual && guard < 600; guard++, mes = F.addMes(mes, 1)) {
+      bal += movs.filter((l) => (l.mes || F.mesDe(l.data)) === mes).reduce((s2, l) => s2 + (l.tipo === "receita" ? -l.valor : l.valor), 0);
+      if (mes < atual && mes >= m.taxaDesde && bal > 0) bal *= 1 + i;
+    }
+    return r2(bal);
+  };
+  F.rendimentoMeta = (id) => r2(F.saldoMeta(id) - F.depositadoMeta(id));
   F.poupancaMeses = function () {
     const ms = meses(); return Object.keys(ms).sort().filter((m) => ms[m].poupanca && ms[m].poupanca.pago && ms[m].poupanca.valor > 0).map((m) => ({ mes: m, valor: r2(ms[m].poupanca.valor) }));
   };
@@ -453,11 +510,15 @@
     const mes = F.mesAtual();
     const feitos = J.store.get("fin.avisos", {}), agora = Date.now();
     /* dívidas: lembrete às 9h do próximo dia de salário */
-    const dev = F.aDevolver();
-    if (dev.length) {
-      const prox = F.periodo(F.addMes(mes, 1)).de, seq = `fin-devolver-${prox}`.replace(/[^\w-]/g, ""), quando = J.instante(prox, "09:00");
+    const dev = F.aDevolver(), prox = F.periodo(F.addMes(mes, 1)).de, proxMes = F.addMes(mes, 1);
+    const metasDia = F.metas().filter((m) => { const p = F.planoMeta(m); return p && proxMes >= (m.inicio || mes) && proxMes <= p.fim && F.saldoMeta(m.id) < (m.alvo || p.sim.total); });
+    if (dev.length || metasDia.length) {
+      const seq = `fin-salario-${prox}`.replace(/[^\w-]/g, ""), quando = J.instante(prox, "09:00");
       if (!feitos[seq] && quando - agora > 15000 && quando - agora < 3 * 86400000 - 600000) {
-        try { await S.publicar({ titulo: "Salário caiu: dinheiro a devolver", texto: `Senhor, lembrete de devolver ${dev.map((x) => `${F.brl(x.valor)} a ${x.nome}`).join(", ")}.`, quando, seq, prioridade: 4 }); feitos[seq] = quando; J.store.set("fin.avisos", feitos); } catch (e) { console.warn(e); }
+        const partes = [];
+        if (metasDia.length) partes.push(`separar ${metasDia.map((m) => `${F.brl(m.mensal)} para ${m.nome}`).join(", ")}`);
+        if (dev.length) partes.push(`devolver ${dev.map((x) => `${F.brl(x.valor)} a ${x.nome}`).join(", ")}`);
+        try { await S.publicar({ titulo: "Dia do salário", texto: `Senhor, lembrete de ${partes.join(" e ")}.`, quando, seq, prioridade: 4 }); feitos[seq] = quando; J.store.set("fin.avisos", feitos); } catch (e) { console.warn(e); }
       }
     }
     const p = F.plano(mes, false); if (!p) return;
@@ -499,6 +560,7 @@
       fixas: p ? p.fixas.map((x) => ({ nome: x.nome, valor: x.valor, pago: x.pago })).concat([{ nome: "Fatura do cartão", valor: p.cartao.valor, pago: p.cartao.pago }, { nome: "Poupança", valor: p.poupanca.valor, pago: p.poupanca.pago }]) : [],
       eventuais: F.cfg().eventuais.map((x) => x.nome),
       cofrinhos: ["Poupança"].concat(F.metas().map((m) => m.nome)),
+      metas: F.metas().filter((m) => m.mensal > 0).map((m) => ({ nome: m.nome, mensal: m.mensal, meses: m.meses, guardado: F.saldoMeta(m.id) })),
       aReceber: F.aReceber().map((x) => ({ nome: x.nome, valor: x.valor })),
       aDevolver: F.aDevolver().map((x) => ({ nome: x.nome, valor: x.valor })),
       ultimos: F.lista().slice(0, 15).map((l) => ({ id: l.id, data: l.data, descricao: l.descricao, valor: l.valor, tipo: l.tipo })),
@@ -514,6 +576,8 @@
 - "divida_add": ele pegou dinheiro emprestado ("peguei 92 emprestado com o João", "o João me emprestou 50"): "gastos" = [{"valor":número ou null,"descricao":"com quem"}].
 - "divida_ok": ele devolveu dinheiro que devia ("devolvi o dinheiro do João"): "conta" = {"nome":"quem","valor":número ou null}.
 - "gasto_cartao": o último gasto foi no cartão de crédito ("foi no cartão", "passei no crédito").
+- "meta_criar": criar ou mudar o plano de uma meta/cofrinho ("cria a meta casa de 200 por mês por 12 meses", "quero juntar 5 mil para a casa em 2 anos"): "meta" = {"nome":"Casa","mensal":número ou null,"meses":número ou null,"alvo":número ou null,"taxa":"poupanca"|"cdb"|"sem"|número (% ao mês)|null}. Ligar/desligar rendimento numa meta que já existe ("coloca rendimento da poupança na meta casa") também é "meta_criar" só com nome e taxa; o rendimento conta deste mês em diante.
+- Simulação sem criar ("quanto vai dar se eu guardar 300 por mês por 12 meses?"): "financas_ver" com filtro {"foco":"simular_meta","valor":300,"meses":12}.
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
 - "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
@@ -572,6 +636,14 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       return { acao: "divida_ok", conta: { nome: g[1], valor: v ? F.num(v[1]) : null } };
     }
     if (/^(quanto|o que|pra quem|para quem|quem) (eu )?(devo|tenho (que|pra|para|a) devolver)/.test(t)) return { acao: "financas_ver", filtro: { foco: "devo" } };
+    /* "quanto vai dar se eu guardar 300 por mês durante 12 meses?" */
+    if ((g = t.match(/^(?:quanto|o que) (?:vai|vou|eu vou|daria|da) (?:dar|ter|juntar|render)?\s*se (?:eu )?(?:guardar|juntar|separar|poupar) (?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)(?: reais)?(?: por mes| todo mes| ao mes)?(?: (?:por|durante|em) (\d+) (mes|meses|ano|anos))?/)))
+      return { acao: "financas_ver", filtro: { foco: "simular_meta", valor: F.num(g[1]), meses: g[2] ? Number(g[2]) * (/ano/.test(g[3]) ? 12 : 1) : 12 } };
+    /* "cria a meta casa de 200 por mês por 12 meses" / "quero juntar 5000 pra casa em 24 meses" */
+    if ((g = t.match(/^(?:cria|crie|criar|faz|faca|monta|abre)(?: uma| a)? meta (?:da |de |do |pra |para (?:a |o )?)?(.+?) (?:de|com) (?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)(?: reais)? (?:por|ao|todo) mes (?:por|durante|em) (\d+) (mes|meses|ano|anos)$/)))
+      return { acao: "meta_criar", meta: { nome: g[1], mensal: F.num(g[2]), meses: Number(g[3]) * (/ano/.test(g[4]) ? 12 : 1) } };
+    if ((g = t.match(/^quero (?:juntar|guardar|ter) (?:r\$\s*)?(\d+(?:[.,]\d{1,3})*(?:[.,]\d{1,2})?)( reais| mil)? (?:pra|para|pro) (?:a |o )?(.+?) em (\d+) (mes|meses|ano|anos)$/)))
+      return { acao: "meta_criar", meta: { nome: g[3], alvo: F.num(g[1]) * (g[2] === " mil" ? 1000 : 1), meses: Number(g[4]) * (/ano/.test(g[5]) ? 12 : 1) } };
     /* "posso gastar 120 num tênis?" */
     if ((g = t.match(/^(?:eu )?(?:posso|consigo|da pra|da para|daria pra|daria para|tenho como) (?:gastar|comprar|pagar|torrar)\b.*?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)))
       return { acao: "financas_ver", filtro: { foco: "simular", valor: F.num(g[1]) } };
@@ -596,7 +668,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   };
 
   /* ================= executar o que o cérebro decidiu ================= */
-  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao"];
+  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
   F.trata = (a) => F.ACOES.includes(a);
   const diaTxt = (d) => { const hoje = J.agora().data; return d === hoje ? "" : d === J.addDias(hoje, -1) ? ", ontem" : `, em ${fmtD(d)}`; };
   function fraseSaldo(rs) {
@@ -689,16 +761,37 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha();
         return dizer(`Certo, senhor: ${o.l.descricao}, ${F.brl(o.l.valor)}, foi no cartão. Saiu dos gastos deste mês e entra na fatura de ${F.nomeMes(o.prox).toLowerCase()}.` + fraseSaldo(F.resumo(mes)));
       }
+      case "meta_criar": {
+        const o = r.meta || {}, nome = o.nome || "";
+        if (!nome) return dizer("Qual é o nome da meta, senhor? Por exemplo: casa, viagem, carro.");
+        const ja0 = F.acharMeta(nome), base = ja0 && ja0.id !== "poupanca" ? F.metas().find((x) => x.id === ja0.id) : null;
+        let mensal = F.num(o.mensal) || (base && base.mensal) || 0, meses = Math.round(F.num(o.meses)) || (base && base.meses) || 0;
+        const alvoV = F.num(o.alvo) || 0;
+        const tq = sa(String(o.taxa == null ? "" : o.taxa));
+        const taxa = /poup/.test(tq) ? 0.65 : /cdb|cdi/.test(tq) ? 1.05 : /^(sem|nao|0)$/.test(tq) ? 0 : F.num(o.taxa) > 0 ? F.num(o.taxa) : base ? base.taxa || 0 : 0;
+        if (!meses && alvoV && mensal) meses = F.mesesPara(alvoV, mensal, taxa);
+        if (!mensal && alvoV && meses) mensal = F.mensalPara(alvoV, meses, taxa);
+        if (!(mensal > 0) || !(meses > 0) || !isFinite(meses)) return dizer(`Para a meta ${titulo(nome)}, me diga quanto por mês e por quantos meses, senhor. Ou o valor final e o prazo.`);
+        const sim = F.simular({ mensal, meses, taxa });
+        const ja = ja0;
+        let m;
+        if (ja && ja.id !== "poupanca") { F.alterarMeta(ja.id, Object.assign({ alvo: alvoV || (base && base.alvo && !o.mensal && !o.meses ? base.alvo : Math.round(sim.total)) }, F.normPlanoMeta({ mensal, meses, taxa, inicio: base && base.inicio, taxaDesde: base && base.taxa === taxa ? base.taxaDesde : F.mesAtual() }))); m = F.metas().find((x) => x.id === ja.id); }
+        else m = F.criarMeta(nome, alvoV || Math.round(sim.total), { mensal, meses, taxa });
+        const p = F.planoMeta(m);
+        return dizer(`Pronto, senhor: meta ${m.nome}, ${F.brl(mensal)} por mês durante ${meses} meses${taxa > 0 ? `, rendendo cerca de ${String(taxa).replace(".", ",")}% ao mês a partir de ${F.nomeMes(m.taxaDesde).toLowerCase().replace(/ de \d+$/, "")}` : ""}. Em ${F.nomeMes(p.fim).toLowerCase().replace(/ de \d+$/, "")} de ${p.fim.slice(0, 4)} o senhor terá ${F.brl(taxa > 0 ? Math.max(p.sim.projecao, sim.total) : sim.total)}${taxa > 0 ? " (estimativa)" : ""}. No dia do salário eu lembro de separar.`);
+      }
       case "meta_guardar": {
         const g = (Array.isArray(r.gastos) ? r.gastos : [])[0];
         if (!g || !(F.num(g.valor) > 0)) return dizer("Quanto o senhor guardou, e em qual cofrinho?");
         let m = F.acharMeta(g.descricao || "poupança"), nova = false;
         if (!m) { if (r.desfazer) return dizer(`Não encontrei o cofrinho ${g.descricao}, senhor.`); m = F.criarMeta(g.descricao || "Reserva"); nova = true; }
+        const antes = m.id === "poupanca" ? F.saldoPoupanca() : F.saldoMeta(m.id);
         F.guardar(m.id, F.num(g.valor), !!r.desfazer, g.data);
         const total = m.id === "poupanca" ? F.saldoPoupanca() : F.saldoMeta(m.id);
+        const marco = r.desfazer ? "" : fraseMarco(F.marco(antes, total, m.alvo), m);
         const alvo = m.alvo > 0 ? ` (${pct(total, m.alvo)}% da meta de ${F.brl(m.alvo)})` : "";
         J.vibrar(15);
-        return dizer(r.desfazer ? `Certo, senhor: tirei ${F.brl(F.num(g.valor))} do cofrinho ${m.nome}. Ficam ${F.brl(total)}${alvo}.` : `${nova ? `Criei o cofrinho ${m.nome}, senhor, e guardei` : "Guardado, senhor:"} ${F.brl(F.num(g.valor))}${nova ? "." : ` no cofrinho ${m.nome}.`} ${nova ? "" : `Já são ${F.brl(total)}${alvo}.`}`.trim() + fraseSaldo(F.resumo(mes)));
+        return dizer(r.desfazer ? `Certo, senhor: tirei ${F.brl(F.num(g.valor))} do cofrinho ${m.nome}. Ficam ${F.brl(total)}${alvo}.` : `${nova ? `Criei o cofrinho ${m.nome}, senhor, e guardei` : "Guardado, senhor:"} ${F.brl(F.num(g.valor))}${nova ? "." : ` no cofrinho ${m.nome}.`} ${nova ? "" : `Já são ${F.brl(total)}${alvo}.`}`.trim() + marco + fraseSaldo(F.resumo(mes)));
       }
       case "receber_add": {
         const g = (Array.isArray(r.gastos) ? r.gastos : [])[0];
@@ -732,6 +825,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const ms = F.metas(), pp = F.saldoPoupanca(), tot = F.totalGuardado();
       if (!tot && !ms.length) return "Ainda não há nada guardado registrado, senhor. Quando guardar, é só me dizer: \"guardei 100 na poupança\".";
       return `O senhor tem ${F.brl(tot)} guardados: poupança, ${F.brl(pp)}${ms.map((m) => `; ${m.nome}, ${F.brl(F.saldoMeta(m.id))}${m.alvo ? ` de ${F.brl(m.alvo)}` : ""}`).join("")}${F.guardadoAvulso() ? `; outros guardados, ${F.brl(F.guardadoAvulso())}` : ""}.`;
+    }
+    if (foco === "simular_meta") {
+      const P = F.num(f.valor), n = Math.round(F.num(f.meses)) || 12;
+      if (!(P > 0)) return "Quanto o senhor quer guardar por mês?";
+      const a = F.simular({ mensal: P, meses: n }), b = F.simular({ mensal: P + 100, meses: n });
+      const c = F.simular({ mensal: P, meses: n, taxa: 0.65 });
+      return `Guardando ${F.brl(P)} por mês durante ${n} meses, o senhor junta ${F.brl(a.total)}. Com ${F.brl(100)} a mais por mês, seriam ${F.brl(b.total)}. Se ficar rendendo na poupança, cerca de ${F.brl(c.total)} (estimativa). Quer que eu crie essa meta? É só dizer, por exemplo: "cria a meta casa de ${F.brlF(P)} por mês por ${n} meses".`;
     }
     if (foco === "devo") {
       const ls = F.aDevolver();
@@ -1232,12 +1332,18 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       el("div", { class: "fx-cofre-bts" }, ...acoes));
     out.push(cofre("🐷", "Poupança", pp, 0, hist.length ? `${hist.length} ${hist.length === 1 ? "mês" : "meses"} guardados${F.cfg().poupancaAjuste ? " · saldo ajustado" : ""}` : "A poupança mensal da planilha",
       [el("button", { class: "btn", type: "button", text: "Guardar", onclick: () => abrirGuardar("poupanca", false) }), el("button", { class: "btn", type: "button", text: "Tirar", onclick: () => abrirGuardar("poupanca", true) }), el("button", { class: "btn", type: "button", text: "Saldo real", onclick: abrirAjustePoupanca })]));
-    F.metas().forEach((m) => out.push(cofre("🎯", m.nome, F.saldoMeta(m.id), m.alvo, `Criado em ${fmtD(m.criadaEm || J.agora().data)}`,
-      [el("button", { class: "btn", type: "button", text: "Guardar", onclick: () => abrirGuardar(m.id, false) }), el("button", { class: "btn", type: "button", text: "Tirar", onclick: () => abrirGuardar(m.id, true) }), el("button", { class: "btn", type: "button", text: "Editar", onclick: () => abrirMeta(m) })])));
+    F.metas().forEach((m) => {
+      const pl = F.planoMeta(m);
+      const bts = [el("button", { class: "btn", type: "button", text: "Guardar", onclick: () => abrirGuardar(m.id, false) }), el("button", { class: "btn", type: "button", text: "Tirar", onclick: () => abrirGuardar(m.id, true) }), el("button", { class: "btn", type: "button", text: pl ? "Plano" : "Editar", onclick: () => abrirMeta(m) })];
+      const c = cofre("🎯", m.nome, F.saldoMeta(m.id), m.alvo, pl ? `${F.brlF(m.mensal)}/mês · ${m.meses} meses · até ${mesAno(pl.fim)}` : `Criado em ${fmtD(m.criadaEm || J.agora().data)}`, bts);
+      if (pl) c.insertBefore(planoMetaVisual(m, pl), c.lastChild);
+      if (m.taxa > 0) c.insertBefore(el("small", { class: "fx-cofre-meta pos", text: `Rendendo ~${String(m.taxa).replace(".", ",")}% ao mês desde ${mesAno(m.taxaDesde)} · +${F.brl(F.rendimentoMeta(m.id))} até agora${pl ? ` · previsão no fim: ${F.brl(pl.sim.projecao)}` : ""}` }), c.lastChild);
+      out.push(c);
+    });
     const av = F.guardadoAvulso();
     if (av) out.push(el("p", { class: "fn-dica", text: `Mais ${F.brl(av)} em gastos marcados como "Guardado" sem cofrinho (ex.: vindos da planilha).` }));
-    out.push(el("button", { class: "btn primario fn-larga", type: "button", text: "Novo cofrinho (objetivo)", onclick: () => abrirMeta() }),
-      el("p", { class: "fn-dica", text: "Por voz: \"guardei 170 pro casamento do Victor\", \"quanto eu já guardei?\". Guardar desconta do que sobra para gastar, como na planilha." }));
+    out.push(el("button", { class: "btn primario fn-larga", type: "button", text: "Nova meta · simular", onclick: () => abrirMeta() }),
+      el("p", { class: "fn-dica", text: "Por voz: \"cria a meta casa de 200 por mês por 12 meses\", \"quanto vai dar se eu guardar 300 por mês por 1 ano?\", \"guardei 200 pra casa\". Guardar desconta do que sobra para gastar, como na planilha." }));
     return out;
   }
 
@@ -1429,24 +1535,110 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     f.onsubmit = (ev) => { ev.preventDefault(); const n = nome.value.trim(); if (!n) return; const o = { nome: cap(n), valor: F.num(valor.value) || 0 }; salvar((l) => { if (editando) l[i] = o; else l.push(o); }); };
     J.ui.abrirFolha(editando ? "Atalho" : "Novo atalho", f);
   }
+  /* previsto x guardado, mês a mês */
+  function planoMetaVisual(m, pl) {
+    const movs = J.store.lista(COL).filter((l) => l.metaId === m.id);
+    const ate = (mes) => r2(movs.filter((l) => (l.mes || F.mesDe(l.data)) <= mes).reduce((s2, l) => s2 + (l.tipo === "receita" ? -l.valor : l.valor), 0));
+    const n = m.meses, passo = Math.ceil(n / 24), atual = F.mesAtual(), topo = Math.max(pl.sim.total, m.alvo || 0, pl.saldo, 1);
+    const barras = [];
+    for (let k = 1; k <= n; k += passo) {
+      const mes = F.addMes(m.inicio, k - 1), prev = r2(m.mensal * k), real = mes <= atual ? ate(mes) : null;
+      barras.push(el("div", { class: "fx-tl-b" + (mes === atual ? " agora" : ""), title: `${mesAno(mes)}: previsto ${F.brl(prev)}${real != null ? ` · guardado ${F.brl(real)}` : ""}` },
+        el("i", { class: "prev", style: `height:${(prev / topo) * 100}%` }), real != null ? el("i", { class: "real" + (real + 0.005 >= prev ? " ok" : ""), style: `height:${(Math.max(0, real) / topo) * 100}%` }) : null));
+    }
+    const st = pl.dif >= -0.005 ? { cls: "t-ok", txt: pl.dif >= m.mensal * 0.5 ? `Adiantado ${F.brl(pl.dif)}` : "Em dia" } : { cls: "t-alerta", txt: `Atrasado ${F.brl(-pl.dif)}` };
+    if (pl.saldo >= (m.alvo || pl.sim.total) - 0.005) { st.cls = "t-ok"; st.txt = "Meta alcançada 🎉"; }
+    const falta = r2(Math.max(0, pl.previsto - pl.saldo));
+    return el("div", { class: "fx-tl" },
+      el("div", { class: "fx-tl-top" }, el("span", { class: "fx-pilula " + st.cls, text: st.txt }), el("small", { text: falta > 0 ? `Separar ${F.brl(falta)} para ficar em dia` : pl.faltaMeses > 0 ? `Faltam ${pl.faltaMeses} ${pl.faltaMeses === 1 ? "mês" : "meses"}` : "Prazo concluído" })),
+      el("div", { class: "fx-tl-barras", role: "img", "aria-label": `Previsto ${F.brl(pl.previsto)} até agora; guardado ${F.brl(pl.saldo)}` }, ...barras),
+      el("div", { class: "fx-tl-leg" }, el("span", {}, el("i", { class: "prev" }), "Previsto"), el("span", {}, el("i", { class: "real" }), "Guardado"), el("span", { text: `${mesAno(m.inicio)} → ${mesAno(pl.fim)}` })));
+  }
+  /* criar / ajustar meta com simulação ao vivo */
   function abrirMeta(m) {
     m = m || {}; const editando = !!m.id;
-    const f = el("form", { class: "form", autocomplete: "off" });
-    const nome = el("input", { type: "text", value: m.nome || "", placeholder: "Ex.: Casamento do Victor", maxlength: 40 });
-    const alvo = inValor(m.alvo);
-    alvo.placeholder = "Opcional";
-    f.append(campo("Nome do cofrinho", nome), campo("Meta (R$)", alvo));
+    let modo = "mensal";
+    const f = el("form", { class: "form fx-sim", autocomplete: "off" });
+    const nome = el("input", { type: "text", value: m.nome || "", placeholder: "Ex.: Casa, Viagem, Carro", maxlength: 40 });
+    const mensal = inValor(m.mensal || (editando ? "" : 200));
+    const meses = el("input", { type: "number", inputmode: "numeric", min: 1, max: 360, value: m.meses || 12 });
+    const alvo = inValor(m.alvo || ""); alvo.placeholder = "Ex.: 5.000";
+    const slider = el("input", { type: "range", min: 10, max: 2000, step: 10, value: m.mensal || 200, "aria-label": "Valor por mês" });
+    const chipsM = el("div", { class: "fn-chips" }, ...[6, 12, 18, 24, 36, 48].map((n) => el("button", { class: "chip", type: "button", text: n % 12 ? `${n} meses` : `${n / 12} ano${n > 12 ? "s" : ""}`, onclick: () => { meses.value = n; calc(); } })));
+    const abaM = el("button", { class: "chip ativo", type: "button", text: "Quanto por mês" }), abaA = el("button", { class: "chip", type: "button", text: "Quanto quero juntar" });
+    const blocoM = el("div", { class: "form" }, campo("Guardar por mês (R$)", mensal), slider);
+    const blocoA = el("div", { class: "form", hidden: true }, campo("Quero juntar (R$)", alvo));
+    /* rendimento (opcional) */
+    const selTaxa = el("select", { "aria-label": "Rendimento" }); F.TAXAS.forEach(([id, rot]) => selTaxa.append(el("option", { value: id, text: rot })));
+    const taxaOutra = el("input", { type: "text", inputmode: "decimal", placeholder: "% ao mês, ex.: 0,8", value: "" });
+    const preset = F.TAXAS.find((t) => t[2] != null && t[2] === (m.taxa || 0));
+    selTaxa.value = preset ? preset[0] : "outra"; if (!preset) taxaOutra.value = String(m.taxa).replace(".", ",");
+    const selDesde = el("select", { "aria-label": "Rendimento a partir de" });
+    const hojeM = F.mesAtual(), iniM = m.inicio || hojeM;
+    const opcDesde = [[hojeM, `Deste mês em diante (${mesAno(hojeM)})`]];
+    if (iniM < hojeM) opcDesde.push([iniM, `Desde o começo da meta (${mesAno(iniM)})`]);
+    if (m.taxaDesde && !opcDesde.some((o) => o[0] === m.taxaDesde)) opcDesde.push([m.taxaDesde, `Desde ${mesAno(m.taxaDesde)} (como estava)`]);
+    opcDesde.forEach(([v, t]) => selDesde.append(el("option", { value: v, text: t }))); selDesde.value = m.taxaDesde || hojeM;
+    const blocoOutra = campo("Taxa (% ao mês)", taxaOutra), blocoDesde = campo("Contar o rendimento", selDesde);
+    const taxaAtual = () => (selTaxa.value === "outra" ? Math.max(0, Math.min(10, F.num(taxaOutra.value) || 0)) : (F.TAXAS.find((t) => t[0] === selTaxa.value) || [0, 0, 0])[2]);
+    const syncTaxa = () => { blocoOutra.hidden = selTaxa.value !== "outra"; blocoDesde.hidden = !(taxaAtual() > 0) || opcDesde.length < 2; calc(); };
+    selTaxa.onchange = syncTaxa; taxaOutra.oninput = calc; selDesde.onchange = calc;
+    const res = el("div", { class: "card fx-sim-res" });
+    const comp = el("div", { class: "grupo" });
+    const ler = () => {
+      const n = Math.max(1, Math.min(360, parseInt(meses.value, 10) || 0));
+      let P = F.num(mensal.value) || 0; const A = F.num(alvo.value) || 0;
+      if (modo === "alvo" && A > 0) P = F.mensalPara(A, n, 0); // sem contar rendimento: o que entra de juros vira folga
+      return { n, P, A };
+    };
+    function calc() {
+      const { n, P, A } = ler(), ini = m.inicio || F.mesAtual(), fim = F.addMes(ini, n - 1);
+      const tx = taxaAtual(), jd = tx > 0 ? Math.max(1, difMeses(ini, selDesde.value || ini) + 1) : 1;
+      const sm = (o) => F.simular(Object.assign({ taxa: tx, jurosDesde: jd }, o));
+      const sim = sm({ mensal: P, meses: n });
+      res.replaceChildren(...[
+        el("div", { class: "fn-rot", text: `Em ${mesAno(fim)} o senhor terá` }),
+        el("div", { class: "fn-grande", text: F.brl(modo === "alvo" && A ? Math.max(A, sim.total) : sim.total) }),
+        el("small", { text: P > 0 ? `${F.brl(P)} por mês × ${n} meses · cerca de ${F.brl(P / 30)} por dia` : "Coloque um valor por mês" }),
+        tx > 0 && P > 0 ? el("div", { class: "fx-sim-rend" }, el("span", { text: `O senhor guarda ${F.brl(sim.depositado)}` }), el("span", { class: "pos", text: `+ ${F.brl(sim.juros)} de rendimento (estimativa)` })) : null,
+        modo === "alvo" && A > 0 ? el("div", { class: "fx-sim-dest", text: `Para juntar ${F.brl(A)} em ${n} meses: guardar ${F.brl(P)} por mês.` }) : null].filter(Boolean));
+      const linha = (rot, s2, fimM, destaque) => el("div", { class: "linha" + (destaque ? " fx-sim-atual" : "") }, el("div", { class: "rot" }, rot, el("small", { text: `até ${mesAno(fimM)}` })), el("b", { class: "fn-v", text: F.brl(s2.total) }));
+      const cen = [];
+      if (P > 0) {
+        cen.push(linha(`${F.brlF(P)}/mês por ${n} meses`, sim, fim, true));
+        cen.push(linha(`${F.brlF(P + 100)}/mês por ${n} meses`, sm({ mensal: P + 100, meses: n }), fim));
+        if (P > 100) cen.push(linha(`${F.brlF(P - 100)}/mês por ${n} meses`, sm({ mensal: P - 100, meses: n }), fim));
+        cen.push(linha(`${F.brlF(P)}/mês por ${n + 6} meses`, sm({ mensal: P, meses: n + 6 }), F.addMes(ini, n + 5)));
+        cen.push(linha(`${F.brlF(P)}/mês por ${n + 12} meses`, sm({ mensal: P, meses: n + 12 }), F.addMes(ini, n + 11)));
+        if (!(tx > 0)) cen.push(linha(`Com rendimento de poupança (~0,65%)`, F.simular({ mensal: P, meses: n, taxa: 0.65 }), fim));
+      }
+      comp.replaceChildren(...cen);
+    }
+    const trocar = (x) => { modo = x; abaM.classList.toggle("ativo", x === "mensal"); abaA.classList.toggle("ativo", x === "alvo"); blocoM.hidden = x !== "mensal"; blocoA.hidden = x !== "alvo"; calc(); };
+    abaM.onclick = () => trocar("mensal"); abaA.onclick = () => trocar("alvo");
+    slider.oninput = () => { mensal.value = String(slider.value); calc(); };
+    mensal.oninput = () => { const v = F.num(mensal.value); if (v > 0) slider.value = Math.min(2000, v); calc(); };
+    meses.oninput = calc; alvo.oninput = calc;
+    f.append(campo("Nome da meta", nome), el("div", { class: "fn-chips fx-sim-modo" }, abaM, abaA), blocoM, blocoA, campo("Por quantos meses", meses), chipsM,
+      campo("Rendimento (opcional)", selTaxa), blocoOutra, blocoDesde, res,
+      el("h3", { class: "fx-sim-h", text: "Compare" }), comp,
+      el("p", { class: "fraco fn-dica", text: "Rendimento é estimativa: poupança ≈ 0,5% + TR ao mês, sem imposto; CDB de 100% do CDI acompanha a Selic e tem imposto de renda sobre o ganho. Ele só conta do mês escolhido em diante, nunca para trás. No dia do salário eu lembro de separar a parcela da meta." }));
     const botoes = el("div", { class: "botoes" });
-    if (editando) botoes.append(botaoApagar(() => { F.removerMeta(m.id); J.ui.fecharFolha(); }, "Apagar cofrinho"));
-    botoes.append(el("button", { class: "btn primario", type: "submit", text: editando ? "Salvar" : "Criar" }));
+    if (editando) botoes.append(botaoApagar(() => { F.removerMeta(m.id); J.ui.fecharFolha(); }, "Apagar meta"));
+    botoes.append(el("button", { class: "btn primario", type: "submit", text: editando ? "Salvar" : "Criar meta" }));
     f.append(botoes);
     f.onsubmit = (e) => {
-      e.preventDefault(); const n = nome.value.trim(); if (!n) { J.ui.toast("Dê um nome, senhor"); return; }
-      if (editando) F.alterarMeta(m.id, { nome: cap(n), alvo: F.num(alvo.value) || 0 }); else F.criarMeta(n, F.num(alvo.value) || 0);
-      J.ui.fecharFolha();
+      e.preventDefault(); const n0 = nome.value.trim(); if (!n0) { J.ui.toast("Dê um nome à meta, senhor"); nome.focus(); return; }
+      const { n, P, A } = ler();
+      const tx = taxaAtual();
+      const plano = P > 0 ? F.normPlanoMeta({ mensal: P, meses: n, inicio: m.inicio, taxa: tx, taxaDesde: tx > 0 ? (m.taxa === tx && m.taxaDesde ? (selDesde.value || m.taxaDesde) : selDesde.value) : "" }) : { mensal: 0, meses: 0, taxa: tx, taxaDesde: tx > 0 ? selDesde.value : "" };
+      const alvoFinal = modo === "alvo" && A > 0 ? A : P > 0 ? F.simular({ mensal: P, meses: n, taxa: tx, jurosDesde: tx > 0 ? Math.max(1, difMeses(m.inicio || F.mesAtual(), selDesde.value) + 1) : 1 }).total : F.num(alvo.value) || m.alvo || 0;
+      if (editando) F.alterarMeta(m.id, Object.assign({ nome: titulo(n0), alvo: alvoFinal }, plano)); else F.criarMeta(n0, alvoFinal, P > 0 ? plano : null);
+      J.ui.fecharFolha(); J.ui.toast(editando ? "Meta salva" : "Meta criada");
     };
-    J.ui.abrirFolha(editando ? "Cofrinho" : "Novo cofrinho", f);
-    if (!editando) setTimeout(() => nome.focus(), 250);
+    blocoOutra.hidden = selTaxa.value !== "outra"; blocoDesde.hidden = !(taxaAtual() > 0) || opcDesde.length < 2;
+    if (editando && m.alvo && !(m.mensal > 0)) { alvo.value = String(m.alvo).replace(".", ","); trocar("alvo"); } else calc();
+    J.ui.abrirFolha(editando ? `Meta ${m.nome}` : "Nova meta", f);
   }
   function abrirGuardar(id, tirar) {
     const nomeM = id === "poupanca" ? "Poupança" : (F.metas().find((m) => m.id === id) || {}).nome;
@@ -1455,7 +1647,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     f.append(campo(tirar ? "Quanto tirar (R$)" : "Quanto guardar (R$)", valor),
       el("p", { class: "fraco fn-dica", text: tirar ? "O valor volta para o que dá para gastar neste mês." : "O valor sai do que dá para gastar neste mês, como na planilha." }),
       el("div", { class: "botoes" }, el("button", { class: "btn primario", type: "submit", text: tirar ? "Tirar" : "Guardar" })));
-    f.onsubmit = (e) => { e.preventDefault(); const v = F.num(valor.value); if (!(v > 0)) return; F.guardar(id, v, tirar); J.vibrar(12); J.ui.fecharFolha(); J.ui.toast(tirar ? "Retirado" : "Guardado"); };
+    f.onsubmit = (e) => {
+      e.preventDefault(); const v = F.num(valor.value); if (!(v > 0)) return;
+      const meta = F.metas().find((x) => x.id === id), antes = id === "poupanca" ? F.saldoPoupanca() : F.saldoMeta(id);
+      F.guardar(id, v, tirar); J.vibrar(12); J.ui.fecharFolha(); J.ui.toast(tirar ? "Retirado" : "Guardado");
+      const mc = !tirar && meta ? F.marco(antes, F.saldoMeta(id), meta.alvo) : 0;
+      if (mc && J.ui.alertaFin) J.ui.alertaFin({ ico: "🎉", tom: "info", titulo: mc === 100 ? "Meta alcançada!" : `${mc}% da meta ${meta.nome}`, texto: F.fraseMarco(mc, meta).trim().replace(/^🎉\s*/, "") }, true);
+    };
     J.ui.abrirFolha(`${tirar ? "Tirar de" : "Guardar em"} ${nomeM}`, f);
     setTimeout(() => valor.focus(), 250);
   }

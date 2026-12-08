@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.15.0";
+  const VERSAO = "1.16.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -1083,7 +1083,7 @@
   $("aviso-ok").onclick = () => { $("aviso").hidden = true; avisoAtual = null; };
   /* alerta de gastos (finanças): faixa no topo, som e, se pedido, a fala do Jarbas */
   J.ui.alertaFin = function (al, falar) {
-    $("aviso-t").textContent = (al.tom === "neg" ? "⛔ " : al.tom === "alerta" ? "⚠️ " : "💡 ") + al.titulo;
+    $("aviso-t").textContent = (al.ico ? al.ico + " " : al.tom === "neg" ? "⛔ " : al.tom === "alerta" ? "⚠️ " : "💡 ") + al.titulo;
     $("aviso-s").textContent = al.texto;
     $("aviso").hidden = false; avisoAtual = null;
     try { V.destravar(); if (al.tom !== "info") V.som("aviso"); } catch (e) {}
