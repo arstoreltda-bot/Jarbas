@@ -102,7 +102,8 @@
   F.plano = function (mes, criar) {
     const ms = meses();
     if (ms[mes]) return ms[mes];
-    if (!criar) return null;
+    /* o mês corrente abre sozinho com o padrão, mesmo que o senhor fale antes de abrir a tela de Finanças */
+    if (!criar && mes !== F.mesAtual()) return null;
     const c = F.cfg(); if (!c.rendas.length && !c.fixas.length && !c.cartao && !c.poupanca) return null;
     ms[mes] = doModelo(c); salvarMeses(ms); return ms[mes];
   };
@@ -581,24 +582,96 @@
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
 - "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
+- "gasto_corrigir": ele corrige um valor ou nome que acabou de lançar ("não, foi 50", "na verdade foi 32", "o lanche foi 50 e não 25", "corrige o último para 50"): "valor" = número certo; "termo" = nome do gasto se ele disser qual (senão vazio); "descricao" = nome novo se ele corrigir o nome. Nunca lance um gasto novo para uma correção.
 - "gasto_apagar": apagar lançamentos ("apaga o último gasto", "tira o uber de ontem", "lancei errado"): "ids" de CONTEXTO.financas.ultimos.
 - "financas_abrir": ele quer ver/abrir as finanças ou a planilha.
 Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
 
   /* pedidos de dinheiro que o app resolve sozinho, sem a IA (t já vem sem acento e minúsculo) */
   const HOJE_RE = /\s+(hoje|ontem|anteontem)$/;
-  const NUM = "(?:r\\$\\s*)?(\\d+(?:[.,]\\d{1,2})?)\\s*(?:reais|real|conto|pila)?(?:\\s+e\\s+(\\d{1,2})(?:\\s*centavos)?)?";
-  const valorDe = (a, b) => F.num(a) + (b ? Number(b) / 100 : 0);
+  const NUM = "(?:r\\$\\s*)?((?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?:\\s*mil)?|mil)\\s*(?:reais|real|conto|contos|pila|pilas)?(?:\\s+e\\s+(\\d{1,2})(?:\\s*centavos)?)?";
+  /* "25" "25,50" "1.200" "2 mil" "mil" (+ "e 50 centavos") -> número */
+  const valorDe = (a, b) => { const x = String(a || "").trim(); const v = /mil$/.test(x) ? (F.num(x.replace(/\s*mil$/, "")) || 1) * 1000 : F.num(x); return r2(v + (b ? Number(b) / 100 : 0)); };
+  F._valorDe = valorDe;
+  /* o último lançamento/ação de dinheiro, para "não, foi 50" e "apaga o último" */
+  const lembrarUltima = (o) => J.store.set("fin.ultima", Object.assign({ t: Date.now() }, o));
+  const ultimaAcao = () => { const u = J.store.get("fin.ultima", null); return u && Date.now() - (u.t || 0) < 6 * 3600 * 1000 ? u : null; };
+  /* mais recentes primeiro (no mesmo instante, vale a ordem em que foram anotados) */
+  const recentes = (ls) => ls.map((l, i) => [l, i]).sort((a, b) => String(b[0].criadoEm || "").localeCompare(String(a[0].criadoEm || "")) || b[1] - a[1]).map((x) => x[0]);
+  const ultimoLanc = () => recentes(J.store.lista(COL).filter((l) => !l.origem || l.origem === "voz" || l.origem === "app"))[0] || null;
+  /* lançamento deste mês (ou do anterior) pelo nome dito: "o lanche", "o uber de ontem" */
+  F.acharLanc = function (termo) {
+    let n = sa(termo).replace(/^(o |a |os |as |um |uma |do |da |no |na )/, "").replace(/ (de |d)?(hoje|ontem|anteontem)$/, "").trim();
+    if (n.length < 3) return null;
+    const ms = [F.mesAtual(), F.addMes(F.mesAtual(), -1)];
+    const ls = recentes(J.store.lista(COL).filter((l) => ms.includes(l.mes || F.mesDe(l.data))));
+    const quando = /ontem$/.test(sa(termo)) ? J.addDias(J.agora().data, /anteontem$/.test(sa(termo)) ? -2 : -1) : /hoje$/.test(sa(termo)) ? J.agora().data : "";
+    const ok = (l) => !quando || l.data === quando;
+    const pal = (x) => new RegExp("(^|\\s)" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "s?($|\\s)").test(sa(x));
+    return ls.find((l) => ok(l) && sa(l.descricao) === n) || ls.find((l) => ok(l) && pal(l.descricao)) || null;
+  };
   F.rapido = function (texto, t) {
     const hoje = J.agora().data;
     const tl = String(texto || "").toLowerCase().trim().replace(/^(jarbas|ei jarbas|oi jarbas)[,\s]+/, "").replace(/[?!.]+$/, "").replace(/\s+/g, " ");
     const m = tl.match(new RegExp("^(gastei|paguei|comprei|lan[cç]a(?:r)?|anota(?:r)?(?: um| o)? gasto(?: de)?|coloca(?: um)? gasto(?: de)?)\\s+" + NUM + "(?:\\s+(?:com|no|na|nos|nas|em|de|do|da|num|numa|pra|para|pro|pela|pelo)\\s+(.+?))?(\\s+(?:hoje|ontem|anteontem))?$"));
-    if (m && m[4] && !/\b(e|mais)\s+\d/.test(m[4])) {
+    if (m && m[4] && !/\b(e|mais)\s+\d/.test(m[4]) && valorDe(m[2], m[3]) > 0) {
       const quando = (m[5] || "").trim();
       const data = quando === "ontem" ? J.addDias(hoje, -1) : quando === "anteontem" ? J.addDias(hoje, -2) : hoje;
       return { acao: "gasto_lancar", gastos: [{ valor: valorDe(m[2], m[3]), descricao: m[4].replace(HOJE_RE, ""), data }] };
     }
+    if (m && !m[4] && valorDe(m[2], m[3]) > 0 && /^(gastei|paguei|comprei)$/.test(m[1])) return { acao: "gasto_lancar", gastos: [{ valor: valorDe(m[2], m[3]), descricao: "", data: hoje }], semDescricao: true };
     let g;
+    /* "gastei 25 no lanche e 10 no café": vários gastos numa frase */
+    if ((g = tl.match(/^(gastei|paguei|comprei)\s+(.+)$/)) && /\s+e\s+(?:r\$\s*)?\d/.test(g[2])) {
+      const partes = g[2].split(/\s+e\s+(?=(?:r\$\s*)?\d)/), itens = [];
+      for (const pt of partes) {
+        const x = pt.match(new RegExp("^" + NUM + "\\s+(?:com|no|na|nos|nas|em|de|do|da|num|numa|pra|para|pro|pela|pelo)\\s+(.+)$"));
+        if (!x) { itens.length = 0; break; }
+        itens.push({ valor: valorDe(x[1], x[2]), descricao: x[3].replace(HOJE_RE, ""), data: hoje });
+      }
+      if (itens.length > 1) return { acao: "gasto_lancar", gastos: itens };
+    }
+    /* "comprei uma calça de 69,90" / "comprei pão por 12" */
+    if ((g = tl.match(new RegExp("^comprei\\s+(?:um |uma |uns |umas |o |a )?(.+?)\\s+(?:de|por|a)\\s+" + NUM + "(\\s+(?:hoje|ontem|anteontem))?$"))) && !/\d/.test(g[1])) {
+      const quando = (g[4] || "").trim();
+      return { acao: "gasto_lancar", gastos: [{ valor: valorDe(g[2], g[3]), descricao: g[1], data: quando === "ontem" ? J.addDias(hoje, -1) : quando === "anteontem" ? J.addDias(hoje, -2) : hoje }] };
+    }
+    /* "recebi 150 de extra" / "entrou 200 de venda" / "ganhei 100 de bico" (salário e vale já estão no mês: ficam com a IA) */
+    if ((g = tl.match(new RegExp("^(?:recebi|ganhei|entrou|entraram|caiu|caíram|cairam)\\s+" + NUM + "(?:\\s+(?:de|do|da|com|por|pelo|pela|referente a)\\s+(.+?))?(\\s+(?:hoje|ontem|anteontem))?$"))) && g[3] && !/salario|vale|ferias|13/.test(sa(g[3]))) {
+      const quando = (g[4] || "").trim();
+      return { acao: "receita_lancar", gastos: [{ valor: valorDe(g[1], g[2]), descricao: g[3], data: quando === "ontem" ? J.addDias(hoje, -1) : quando === "anteontem" ? J.addDias(hoje, -2) : hoje }] };
+    }
+    /* correções: "não, foi 50" / "na verdade foi 50" / "errei, era 50" / "corrige o último para 50" */
+    if ((g = t.match(new RegExp("^(?:nao|não)?[, ]*(?:na verdade|errei|errado|opa|ops|desculpa|corrigindo)?[, ]*(?:foi|era|e|eh|deu|custou|valor (?:foi|era|e)) " + NUM + "$"))) && /^(nao|na verdade|errei|errado|opa|ops|desculpa|corrigindo)/.test(t))
+      return { acao: "gasto_corrigir", valor: valorDe(g[1], g[2]) };
+    if ((g = t.match(new RegExp("^(?:corrige|corrija|corrigir|muda|altera|troca|arruma)(?: o valor)?(?: d)?(?: o| a)? (?:ultimo|ultima|isso|esse|essa)(?: gasto| lancamento)? (?:para|pra) " + NUM + "$"))) || (g = t.match(new RegExp("^(?:o|a) (?:ultimo|ultima)(?: gasto| lancamento)? (?:foi|era|e) " + NUM + "(?: e nao .*)?$"))))
+      return { acao: "gasto_corrigir", valor: valorDe(g[1], g[2]) };
+    /* "o lanche foi 50 e não 25" / "o uber foi 32" (só se existe esse gasto lançado) */
+    if ((g = t.match(new RegExp("^(?:nao[, ]+)?(?:o |a |os |as )?(.+?) (?:foi|era|deu|custou|na verdade foi) " + NUM + "(?: e nao .*)?$"))) && !/\b(para|pra)\b/.test(g[1]) && F.acharLanc(g[1]) && !F.acharItem(F.mesAtual(), g[1]))
+      return { acao: "gasto_corrigir", valor: valorDe(g[2], g[3]), termo: g[1] };
+    if ((g = t.match(new RegExp("^(?:a |o |meu |minha )?(?:conta |fatura )?(?:do |da |de )?(.+?) (?:veio|foi|ficou|deu|vai ser) (?:de |em )?" + NUM + "$"))) && !/^(o |a )?(ultim|isso|esse|essa)|cartao/.test(g[1]) && F.acharItem(F.mesAtual(), g[1]) && !F.acharLanc(g[1]))
+      return { acao: "conta_alterar", conta: { nome: g[1], valor: valorDe(g[2], g[3]) } };
+    /* "apaga o último gasto" / "desfaz" / "apaga o lanche" / "tira o uber de ontem" */
+    if (/^(?:apaga|apague|apagar|exclui|exclua|remove|remova|tira|tire|cancela|cancele|desfaz|desfaca|desfazer)(?: (?:o|a|esse|essa|isso|meu|minha))?(?: (?:ultimo|ultima))(?: (?:gasto|lancamento|lancado|que eu lancei|coisa))?$|^(?:desfaz|desfaca|desfazer)(?: isso)?$|^(?:lancei|anotei|coloquei) errado$/.test(t)) {
+      const generico = !/(gasto|lancamento|lancado|lancei|anotei|coloquei)/.test(t), u = ultimaAcao();
+      if (!generico || (u && Date.now() - u.t < 15 * 60 * 1000)) return { acao: "gasto_apagar", ultimo: true };
+    }
+    /* depois de "gastei 25" sem dizer com o quê: "foi no lanche" */
+    if ((g = tl.match(/^(?:foi|era) (?:no |na |com |de |em |pro |pra |um |uma )(.+)$/)) && !/\d/.test(g[1])) { const u = ultimaAcao(); if (u && u.tipo === "lanc" && u.semDesc && Date.now() - u.t < 30 * 60 * 1000) return { acao: "gasto_corrigir", descricao: g[1] }; }
+    if ((g = t.match(/^(?:apaga|apague|apagar|exclui|exclua|remove|remova|tira|tire)(?: o| a| os| as)? (?:gasto |lancamento )?(?:do |da |de )?(.+)$/)) && !/\b(lembrete|aviso|tarefa|compromisso|agenda|lista|contato|alarme|meta|cofrinho)\b/.test(g[1])) {
+      const l = F.acharLanc(g[1]);
+      if (l) return { acao: "gasto_apagar", ids: [l.id] };
+    }
+    /* "paguei o convênio 360" / "paguei a claro, 95" */
+    if ((g = t.match(new RegExp("^(?:ja |acabei de )?(?:paguei|quitei)(?: a| o)? (?:conta (?:do |da |de )?)?([a-z][a-z ]{2,40}?)[, ]+(?:de |no valor de |por )?" + NUM + "$")))) {
+      const c = F.acharConta(F.mesAtual(), g[1]);
+      if (c && c.id !== "poupanca") return { acao: "conta_paga", conta: { nome: c.nome, valor: valorDe(g[2], g[3]) } };
+    }
+    /* "ainda não paguei a claro" / "desmarca a claro" */
+    if ((g = t.match(/^(?:eu )?(?:ainda nao paguei|nao paguei|desmarca|desmarque|desmarcar|tira o pago d[ao]|tira o pagamento d[ao])(?: a| o)? (?:conta (?:do |da |de )?)?([a-z][a-z ]{2,40}?)(?: ainda)?$/))) {
+      const c = F.acharConta(F.mesAtual(), g[1]);
+      if (c) return { acao: "conta_paga", conta: { nome: c.nome, valor: null }, desfazer: true };
+    }
     /* "guardei 170 pro casamento do victor" */
     if ((g = tl.match(new RegExp("^(guardei|coloquei|botei|separei|tirei|retirei|peguei)\\s+" + NUM + "\\s+(?:no|na|pro|pra|para o|para a|para|do|da|de)\\s+(?:cofrinho|caixinha|meta|reserva)?\\s*(?:do|da|de|pro|pra|para)?\\s*(.+)$")))) {
       const tirar = /^(tirei|retirei|peguei)$/.test(g[1]);
@@ -631,7 +704,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if ((g = tl.match(new RegExp("^(?:o |a )?(.+?) (?:me emprestou|emprestou)\\s+" + NUM)))) return { acao: "divida_add", gastos: [{ valor: valorDe(g[2], g[3]), descricao: g[1] }] };
     if (/^(foi|passei|paguei|coloquei|botei)( n[oa]| pelo)? (cartao|credito|cartao de credito)$|^(foi )?no (cartao|credito)$/.test(t)) return { acao: "gasto_cartao" };
     if (/^(tirei|peguei|usei)( (o dinheiro|a diferenca))? d[ao]s? (poupanca|reserva|cofrinho)$/.test(t) && ultimoExcesso()) return { acao: "meta_guardar", gastos: [{ valor: ultimoExcesso().valor, descricao: "poupança" }], desfazer: true };
-    if ((g = t.match(/^(?:ja )?(?:devolvi|paguei)(?: o dinheiro| os? \d+(?:[.,]\d{1,2})?(?: reais)?)? (?:ao|a|o|pro|pra|para o|para a|do|da|de) (.+)$/)) && F.acharDevolver(g[1])) {
+    if ((g = t.match(/^(?:ja )?(?:devolvi|paguei)(?: o dinheiro| (?:os? )?(?:r\$\s*)?\d+(?:[.,]\d{1,2})?(?: reais)?)? (?:ao|a|o|pro|pra|para o|para a|do|da|de) (.+)$/)) && F.acharDevolver(g[1])) {
       const v = t.match(/(\d+(?:[.,]\d{1,2})?)/);
       return { acao: "divida_ok", conta: { nome: g[1], valor: v ? F.num(v[1]) : null } };
     }
@@ -648,7 +721,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if ((g = t.match(/^(?:eu )?(?:posso|consigo|da pra|da para|daria pra|daria para|tenho como) (?:gastar|comprar|pagar|torrar)\b.*?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)))
       return { acao: "financas_ver", filtro: { foco: "simular", valor: F.num(g[1]) } };
     if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para) gastar hoje|^quanto (tenho|posso usar) (pra|para) (gastar )?hoje|^meu limite de hoje/.test(t)) return { acao: "financas_ver", filtro: { foco: "hoje" } };
-    if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para|tenho (pra|para)) gastar|^quanto (me )?(sobrou|sobra|resta|ainda tenho)|^(qual (e )?)?(o )?meu saldo|^saldo do mes$/.test(t))
+    if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para|tenho (pra|para)) gastar|^quanto (me )?(sobrou|sobra|resta|ainda tenho)|^(qual (e )?)?(o )?meu saldo|^saldo do mes$|^quanto (eu )?(ainda )?tenho( ainda)?( pra gastar| para gastar| disponivel| livre| no mes| esse mes| este mes)?$/.test(t))
       return { acao: "financas_ver", filtro: { foco: "saldo" } };
     if (/^como (estao|esta|tao|ta|estou|to)( as| o| meu| minhas| eu)?( financas| dinheiro| orcamento| gastos| de dinheiro| financeiramente| esse mes| este mes)/.test(t)) return { acao: "financas_ver", filtro: { foco: "resumo" } };
     if (/^como (foi|ficou|fechou) (o )?(meu )?mes passado/.test(t)) return { acao: "financas_ver", filtro: { foco: "resumo", mes: F.addMes(F.mesAtual(), -1) } };
@@ -668,7 +741,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   };
 
   /* ================= executar o que o cérebro decidiu ================= */
-  F.ACOES = ["conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
+  F.ACOES = ["gasto_corrigir", "conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
   F.trata = (a) => F.ACOES.includes(a);
   const diaTxt = (d) => { const hoje = J.agora().data; return d === hoje ? "" : d === J.addDias(hoje, -1) ? ", ontem" : `, em ${fmtD(d)}`; };
   function fraseSaldo(rs) {
@@ -678,7 +751,35 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if (rs.hojePode < 0) return ` Hoje já passou ${F.brl(-rs.hojePode)} do ideal do dia; ainda restam ${F.brl(rs.saldo)} no mês.`;
     return ` Restam ${F.brl(rs.saldo)} no mês${rs.diasRest > 1 ? `; hoje ainda dá para ${F.brl(rs.hojePode)}` : ""}.`;
   }
+  /* valor vindo da IA pode chegar como texto: "R$ 25,50", "25 reais e 50 centavos", "1.200", "2 mil" */
+  F.valor = function (x) {
+    if (x == null || x === "") return null;
+    if (typeof x === "number") return isFinite(x) ? r2(Math.abs(x)) : null;
+    const t = sa(String(x)).trim(), m = t.match(new RegExp(NUM));
+    const v = m ? valorDe(m[1], m[2]) : F.num(t);
+    return isFinite(v) ? Math.abs(v) : null;
+  };
+  /* arruma o que a IA mandou antes de executar (valores em texto, descrição com o valor junto, data inválida) */
+  F.limparIA = function (r) {
+    if (!r || typeof r !== "object") return r;
+    const hoje = J.agora().data;
+    if (r.gasto && !r.gastos) r.gastos = [r.gasto];
+    if (r.gastos && !Array.isArray(r.gastos)) r.gastos = [r.gastos];
+    (r.gastos || []).forEach((g) => {
+      if (!g || typeof g !== "object") return;
+      g.valor = F.valor(g.valor);
+      if (typeof g.descricao === "string") { const d = g.descricao.replace(/\s*(?:de |por |no valor de )?(?:r\$\s*)?\d+(?:[.,]\d+)*\s*(?:reais|real)?\s*$/i, "").trim(); if (d) g.descricao = d; }
+      else g.descricao = g.descricao == null ? "" : String(g.descricao);
+      if (g.data && !/^\d{4}-\d{2}-\d{2}$/.test(g.data)) g.data = /anteontem/i.test(g.data) ? J.addDias(hoje, -2) : /ontem/i.test(g.data) ? J.addDias(hoje, -1) : hoje;
+      if (g.data && g.data > J.addDias(hoje, 1)) g.data = hoje; // gasto "no futuro" é engano da IA
+    });
+    if (r.conta && typeof r.conta === "object" && r.conta.valor != null) r.conta.valor = F.valor(r.conta.valor);
+    if (r.valor != null) r.valor = F.valor(r.valor);
+    if (r.meta && typeof r.meta === "object") ["mensal", "alvo"].forEach((k) => { if (r.meta[k] != null) r.meta[k] = F.valor(r.meta[k]); });
+    return r;
+  };
   F.executar = async function (r, io) {
+    r = F.limparIA(r);
     const dizer = io.dizer, mes = F.mesAtual();
     switch (r.acao) {
       case "financas_abrir": { if (J.ui && J.ui.mostrar) J.ui.mostrar("financas"); return dizer("Aqui estão suas finanças, senhor."); }
@@ -701,10 +802,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         });
         J.vibrar(15);
         const partes = [];
-        if (feitos.length === 1) { const l = feitos[0]; partes.push(l.tipo === "receita" ? `Anotado, senhor: entrada de ${F.brl(l.valor)}, ${l.descricao}${diaTxt(l.data)}.` : `Anotado, senhor: ${l.descricao}, ${F.brl(l.valor)}${diaTxt(l.data)}.`); }
+        if (feitos.length === 1) { const l = feitos[0]; partes.push(l.tipo === "receita" ? `Anotado, senhor: entrada de ${F.brl(l.valor)}, ${l.descricao}${diaTxt(l.data)}.` : (l.descricao === "Sem descrição" ? `Anotado, senhor: ${F.brl(l.valor)}${diaTxt(l.data)}.` : `Anotado, senhor: ${l.descricao}, ${F.brl(l.valor)}${diaTxt(l.data)}.`)); }
         else if (feitos.length) partes.push(`Anotei ${feitos.length} lançamentos, senhor: ${feitos.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}. Total de ${F.brl(soma(feitos))}.`);
         if (pagas.length) partes.push(`${feitos.length ? "E marquei" : "Pronto, senhor. Marquei"} como paga${pagas.length > 1 ? "s" : ""} a conta fixa ${pagas.map((c) => `${c.nome} (${F.brl(c.valor)})`).join(" e ")}.`);
         if (recebidos.length) partes.push(`${feitos.length || pagas.length ? "E" : "Pronto, senhor:"} ${recebidos.map((o) => `${o.x.nome} pagou ${F.brl(o.l.valor)}`).join("; ")}. Já entrou no mês.`);
+        if (feitos.length) lembrarUltima({ tipo: "lanc", id: feitos[feitos.length - 1].id, semDesc: !!r.semDescricao || !String((brutos[brutos.length - 1] || {}).descricao || "").trim() });
+        else if (pagas.length) lembrarUltima({ tipo: "conta_paga", id: pagas[pagas.length - 1].id, mes: F.mesDe(brutos[0].data || J.agora().data) });
+        if (feitos.length === 1 && (r.semDescricao || feitos[0].descricao === "Sem descrição")) partes.push("Com o quê foi, senhor? É só dizer, por exemplo: \"foi no lanche\".");
         const ultD = feitos.filter((l) => l.tipo === "despesa").pop();
         const ex = ultD ? F.checarExcesso(ultD) : null;
         if (ex) { if (J.ui && J.ui.alertaFin) J.ui.alertaFin(ex, false); setTimeout(() => abrirExcesso(ex), 400); await dizer(partes.join(" ") + " " + ex.texto + " " + ex.pergunta); return io.porVoz && io.ouvirDeNovo && io.ouvirDeNovo(); }
@@ -717,6 +821,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const c = F.acharConta(mes, nome);
         if (!c) { await dizer(`Não encontrei a conta ${nome || "que o senhor disse"} entre as contas fixas deste mês, senhor. Quer que eu lance como gasto?`); return; }
         const p = F.marcarPaga(mes, c.id, !r.desfazer, r.conta && r.conta.valor);
+        lembrarUltima({ tipo: "conta_paga", id: c.id, mes, desfazer: !!r.desfazer });
         const alvo = c.id === "cartao" ? p.cartao : c.id === "poupanca" ? p.poupanca : p.fixas.find((x) => x.id === c.id);
         const falta = F.resumo(mes).aPagar;
         const nomeC = c.id === "poupanca" ? "Poupança" : c.nome;
@@ -738,6 +843,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         }
         const antes = it.qual === "cartao" || it.qual === "poupanca" ? (F.plano(mes, false) || {})[it.qual] && F.plano(mes, false)[it.qual].valor : it.valor;
         F.definirItem(mes, { qual: it.qual, id: it.id, nomeAnt: it.nome, nome: it.nome, valor: v }, true);
+        lembrarUltima({ tipo: "conta_alterar", qual: it.qual, id: it.id, nome: it.nome, antes: antes, mes });
         return dizer(`Anotado, senhor: ${it.nome} ${antes != null && antes !== v ? `passou de ${F.brl(antes)} para ${F.brl(v)}` : `agora é ${F.brl(v)}`}, neste mês e nos próximos.` + fraseSaldo(F.resumo(mes)));
       }
       case "divida_add": {
@@ -745,6 +851,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const v = F.num(g.valor) > 0 ? F.num(g.valor) : e ? e.valor : 0;
         if (!(v > 0)) return dizer("Quanto o senhor pegou emprestado, e com quem?");
         const x = F.addDevolver(g.descricao || "Alguém", v);
+        lembrarUltima({ tipo: "divida", id: x.id });
         if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha();
         return dizer(`Anotado, senhor: o senhor deve ${F.brl(x.valor)}${g.descricao ? ` a ${x.nome}` : ""}. Fica em Contas, em "A devolver", e no dia do salário eu lembro o senhor de devolver.${g.descricao ? "" : " Se quiser, diga com quem foi."}`);
       }
@@ -786,7 +893,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         let m = F.acharMeta(g.descricao || "poupança"), nova = false;
         if (!m) { if (r.desfazer) return dizer(`Não encontrei o cofrinho ${g.descricao}, senhor.`); m = F.criarMeta(g.descricao || "Reserva"); nova = true; }
         const antes = m.id === "poupanca" ? F.saldoPoupanca() : F.saldoMeta(m.id);
-        F.guardar(m.id, F.num(g.valor), !!r.desfazer, g.data);
+        const lg = F.guardar(m.id, F.num(g.valor), !!r.desfazer, g.data);
+        if (lg) lembrarUltima({ tipo: "lanc", id: lg.id });
         const total = m.id === "poupanca" ? F.saldoPoupanca() : F.saldoMeta(m.id);
         const marco = r.desfazer ? "" : fraseMarco(F.marco(antes, total, m.alvo), m);
         const alvo = m.alvo > 0 ? ` (${pct(total, m.alvo)}% da meta de ${F.brl(m.alvo)})` : "";
@@ -797,6 +905,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const g = (Array.isArray(r.gastos) ? r.gastos : [])[0];
         if (!g || !(F.num(g.valor) > 0)) return dizer("Quem vai lhe pagar, senhor, e quanto?");
         const x = F.addReceber(g.descricao, F.num(g.valor), g.categoria);
+        lembrarUltima({ tipo: "receber", id: x.id });
         return dizer(`Anotado, senhor: ${x.nome} vai lhe passar ${F.brl(x.valor)}${x.obs ? `, ${x.obs}` : ""}. Quando receber, é só me dizer.`);
       }
       case "receber_ok": {
@@ -806,11 +915,50 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         J.vibrar(15);
         return dizer(`Ótimo, senhor: ${o.x.nome} pagou ${F.brl(o.l.valor)}. Já entrou no mês.` + fraseSaldo(F.resumo(mes)));
       }
+      case "gasto_corrigir": {
+        const g0 = (Array.isArray(r.gastos) ? r.gastos : [])[0] || {};
+        const v = F.num(r.valor != null ? r.valor : g0.valor), desc = String(r.descricao || (r.termo ? "" : g0.novaDescricao) || "").trim();
+        const termo = r.termo || g0.descricao || "";
+        if (!(v > 0) && !desc) return dizer("Qual é o valor certo, senhor?");
+        const u = ultimaAcao();
+        let l = termo ? F.acharLanc(termo) : null;
+        if (!l && !termo && u && u.tipo === "conta_alterar" && v > 0) {
+          F.definirItem(u.mes || mes, { qual: u.qual, id: u.id, nomeAnt: u.nome, nome: u.nome, valor: v }, true);
+          lembrarUltima(Object.assign({}, u, { t: Date.now() }));
+          return dizer(`Corrigido, senhor: ${u.nome} agora é ${F.brl(v)}, neste mês e nos próximos.` + fraseSaldo(F.resumo(mes)));
+        }
+        if (!l && !termo && u && u.tipo === "conta_paga" && !u.desfazer && v > 0) {
+          const c = F.acharConta(u.mes || mes, "") || null; void c;
+          F.marcarPaga(u.mes || mes, u.id, true, v);
+          return dizer(`Corrigido, senhor: a conta foi paga com ${F.brl(v)}.` + fraseSaldo(F.resumo(mes)));
+        }
+        if (!l && !termo && u && (u.tipo === "divida" || u.tipo === "receber") && v > 0) {
+          const k = u.tipo === "divida" ? "fin.devolver" : "fin.receber", ls = J.store.get(k, []) || [], x = ls.find((y) => y.id === u.id);
+          if (x) { const antes = x.valor; x.valor = r2(v); J.store.set(k, ls); F.mudou(); return dizer(`Corrigido, senhor: ${x.nome}, de ${F.brl(antes)} para ${F.brl(v)}.`); }
+        }
+        if (!l && !termo && u && u.tipo === "lanc") l = F.obter(u.id);
+        if (!l && !termo) { const x = ultimoLanc(); if (x && Date.now() - Date.parse(x.criadoEm || 0) < 6 * 3600 * 1000) l = x; }
+        if (!l) return dizer(termo ? `Não encontrei o gasto ${termo} neste mês, senhor.` : "Qual lançamento devo corrigir, senhor?");
+        const antes = l.valor, antesD = l.descricao;
+        const n = F.alterar(l.id, Object.assign({}, v > 0 ? { valor: v } : {}, desc ? { descricao: cap(desc), categoria: "" } : {}));
+        lembrarUltima({ tipo: "lanc", id: n.id });
+        const al = n.tipo === "despesa" && v > antes ? F.checarAlerta() : null;
+        if (al && J.ui && J.ui.alertaFin) J.ui.alertaFin(al, false);
+        const oque = v > 0 && v !== antes ? `${n.descricao} passou de ${F.brl(antes)} para ${F.brl(n.valor)}` : desc ? `${antesD === "Sem descrição" ? `${F.brl(n.valor)} anotado como` : `${antesD} agora é`} ${n.descricao}` : `${n.descricao} já estava com ${F.brl(n.valor)}`;
+        return dizer(`Corrigido, senhor: ${oque}.` + (al ? " " + al.texto : fraseSaldo(F.resumo(mes))));
+      }
       case "gasto_apagar": {
         let ids = Array.isArray(r.ids) ? r.ids.filter((id) => F.obter(id)) : [];
-        if (!ids.length && /ultim/.test(sa(r._texto || r.transcricao || ""))) { const u = J.store.lista(COL).slice().sort((a, b) => String(b.criadoEm || "").localeCompare(String(a.criadoEm || "")))[0]; if (u) ids = [u.id]; }
+        if (!ids.length && (r.ultimo || /ultim|desfaz|errado/.test(sa(r._texto || r.transcricao || "")))) {
+          const so = /gasto|lancamento|lancei|anotei/.test(sa(r._texto || r.transcricao || "")), u0 = ultimaAcao(), u = so && u0 && u0.tipo !== "lanc" ? null : u0;
+          if (u && u.tipo === "conta_paga") { F.marcarPaga(u.mes || mes, u.id, !!u.desfazer); J.store.set("fin.ultima", null); return dizer(u.desfazer ? "Desfeito, senhor: a conta voltou a ficar como paga." : "Desfeito, senhor: a conta voltou para as contas a pagar." + fraseSaldo(F.resumo(mes))); }
+          if (u && u.tipo === "conta_alterar" && u.antes != null) { F.definirItem(u.mes || mes, { qual: u.qual, id: u.id, nomeAnt: u.nome, nome: u.nome, valor: u.antes }, true); J.store.set("fin.ultima", null); return dizer(`Desfeito, senhor: ${u.nome} voltou para ${F.brl(u.antes)}.` + fraseSaldo(F.resumo(mes))); }
+          if (u && (u.tipo === "divida" || u.tipo === "receber")) { const k = u.tipo === "divida" ? "fin.devolver" : "fin.receber", ls = J.store.get(k, []) || [], x = ls.find((y) => y.id === u.id); if (x) { J.store.set(k, ls.filter((y) => y.id !== u.id)); J.store.set("fin.ultima", null); F.mudou(); return dizer(`Desfeito, senhor: tirei ${x.nome}, ${F.brl(x.valor)}.`); } }
+          const l = u && u.tipo === "lanc" && F.obter(u.id) ? F.obter(u.id) : ultimoLanc();
+          if (l) ids = [l.id];
+        }
         if (!ids.length) return dizer((r.resposta || "").trim() || "Qual lançamento devo apagar, senhor?");
-        const ls = ids.map(F.obter); ids.forEach((id) => J.store.remover(COL, id)); F.mudou();
+        const ls = ids.map(F.obter); ids.forEach((id) => J.store.remover(COL, id)); J.store.set("fin.ultima", null); F.mudou();
         return dizer(`Apaguei, senhor: ${ls.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}.` + fraseSaldo(F.resumo(mes)));
       }
       case "financas_ver": return dizer(F.responder(r.filtro || {}));
