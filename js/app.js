@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.16.0";
+  const VERSAO = "1.17.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -857,6 +857,12 @@
     }
     /* voz gravada (Gemini): o texto ouvido também passa pelo "tirar só o lembrete" */
     if (porVoz && ent.audio && r.acao !== "naoentendi" && r.acao !== "tirar_lembrete" && r.transcricao) { const x = tirarLembreteLocal(String(r.transcricao)); if (x) r = Object.assign(x, { transcricao: r.transcricao }); }
+    /* dinheiro por voz: o texto ouvido passa pelas mesmas regras do app (valor e conta exatos, sem depender do que a IA entendeu) */
+    if (porVoz && r.acao !== "naoentendi" && r.transcricao && J.financas && J.financas.ativo && !(pendente && pendente.tipo === "categorias")) {
+      const tr = String(r.transcricao), tl = J.semAcento(tr).trim().replace(/^(jarbas|ei jarbas|oi jarbas)[,\s]+/, "").replace(/[?!.]+$/, "");
+      let x = null; try { x = J.financas.rapido(tr, tl); } catch (e) { console.warn(e); }
+      if (x) r = Object.assign(x, { transcricao: r.transcricao });
+    }
     /* resposta falada à pergunta das categorias: entendo aqui mesmo pela transcrição */
     if (porVoz && pendente && pendente.tipo === "categorias" && r.acao !== "naoentendi" && r.acao !== "tarefa_categoria") {
       const c = J.cerebro.categoria(String(r.transcricao || ""), pendente);
