@@ -149,6 +149,35 @@ const io = { dizer: async (t) => { falado.push(t); }, porVoz: false, ouvirDeNovo
   hoje = "2027-04-06";
   await F.executar(R("devolvi o dinheiro do João"), io);
   caso("devolveu: quita e sai do mês", () => { igual([F.aDevolver().length, F.resumo("2027-04").gasto], [0, 92]); assert.match(falado.pop(), /Dívida quitada/); });
+  /* ---------- metas com plano e simulador ---------- */
+  hoje = "2026-12-07";
+  caso("simular 200 x 12", () => { const x = F.simular({ mensal: 200, meses: 12 }); igual([x.total, x.depositado, x.juros], [2400, 2400, 0]); });
+  caso("quanto por mês para 5 mil em 24 meses", () => igual(F.mensalPara(5000, 24, 0), 208.34));
+  caso("meses para 1000 a 300 por mês", () => igual(F.mesesPara(1000, 300, 0), 4));
+  caso("marcos", () => igual([F.marco(100, 600, 2400), F.marco(1100, 1300, 2400), F.marco(2300, 2400, 2400), F.marco(10, 20, 2400)], [25, 50, 100, 0]));
+  caso("frase: cria meta", () => igual(R("cria a meta casa de 200 por mês por 12 meses"), { acao: "meta_criar", meta: { nome: "casa", mensal: 200, meses: 12 } }));
+  caso("frase: quero juntar 5 mil em 2 anos", () => igual(R("quero juntar 5 mil pra viagem em 2 anos"), { acao: "meta_criar", meta: { nome: "viagem", alvo: 5000, meses: 24 } }));
+  caso("frase: quanto vai dar", () => igual(R("quanto vai dar se eu guardar 300 por mês durante 1 ano?").filtro, { foco: "simular_meta", valor: 300, meses: 12 }));
+  caso("simulação falada, sem rendimento", () => { const t = F.responder({ foco: "simular_meta", valor: 300, meses: 12 }); assert.match(t, /junta R\$\s3\.600,00\. Com R\$\s100,00 a mais por mês, seriam R\$\s4\.800,00/); assert.match(t, /rendendo na poupança, cerca de R\$\s3\.7\d\d,\d\d \(estimativa\)/); });
+  await F.executar(R("cria a meta casa de 200 por mês por 12 meses"), io);
+  const casa = () => F.metas().find((m) => m.nome === "Casa");
+  caso("meta criada com plano", () => { const m = casa(); igual([m.mensal, m.meses, m.alvo, m.inicio], [200, 12, 2400, "2026-12"]); assert.match(falado.pop(), /meta Casa, R\$\s200,00 por mês durante 12 meses\. Em novembro de 2027 o senhor terá R\$\s2\.400,00/); });
+  caso("plano: atrasado no 1º mês sem guardar", () => { const p = F.planoMeta(casa()); igual([p.decorridos, p.previsto, p.dif, p.fim], [1, 200, -200, "2027-11"]); });
+  await F.executar(R("guardei 700 pra casa"), io);
+  caso("guardar cruza 25%: comemora", () => { assert.match(falado.pop(), /Marco de 25% da meta Casa alcançado/); igual(F.planoMeta(casa()).dif, 500); });
+  await F.executar(R("quero juntar 5 mil pra viagem em 2 anos"), io);
+  caso("meta por valor final calcula a parcela", () => { const v = F.metas().find((m) => m.nome === "Viagem"); igual([v.mensal, v.meses, v.alvo], [208.34, 24, 5000]); });
+  /* ---------- rendimento: só do mês em que foi ligado em diante ---------- */
+  caso("simular com juros só a partir do 3º mês", () => { const a = F.simular({ mensal: 100, meses: 3, taxa: 1, jurosDesde: 3 }); igual(a.total, 300); const b = F.simular({ mensal: 100, meses: 3, taxa: 1, jurosDesde: 1 }); igual(b.total, Math.round((100 * 1.01 * 1.01 + 100 * 1.01 + 100) * 100) / 100); });
+  hoje = "2027-02-10"; // casa começou em dez/26; já tem 700 guardados em dez
+  F.guardar(casa().id, 200, false, "2027-01-10");
+  caso("sem taxa: saldo é só o guardado", () => igual(F.saldoMeta(casa().id), 900));
+  await F.executar({ acao: "meta_criar", meta: { nome: "casa", taxa: "poupanca" } }, io);
+  caso("liga rendimento deste mês em diante", () => { const m = casa(); igual([m.taxa, m.taxaDesde, m.mensal, m.meses, m.inicio], [0.65, "2027-02", 200, 12, "2026-12"]); assert.match(falado.pop(), /rendendo cerca de 0,65% ao mês a partir de fevereiro/); });
+  caso("não rende para trás", () => igual([F.saldoMeta(casa().id), F.rendimentoMeta(casa().id)], [900, 0]));
+  hoje = "2027-03-10";
+  caso("fechou fevereiro: rende sobre o saldo", () => igual(F.rendimentoMeta(casa().id), Math.round(900 * 0.0065 * 100) / 100));
+  caso("se ligar desde o começo, rende desde lá", () => { F.alterarMeta(casa().id, { taxaDesde: "2026-12" }); const esp = Math.round(((700 * 1.0065 + 200) * 1.0065 * 1.0065 - 900) * 100) / 100; igual(F.rendimentoMeta(casa().id), esp); });
   console.log(`${ok} ok, ${falhas} falha(s)`);
   if (falhas) process.exitCode = 1;
 })();
