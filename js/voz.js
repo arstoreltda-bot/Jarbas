@@ -77,10 +77,12 @@
   }
   V.soltarMicrofone = soltarMicrofone;
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { V._sintDestravado = false; if (!gravando) soltarMicrofone(); }
+    if (document.hidden) { V._sintDestravado = false; V._provada = false; if (!gravando) soltarMicrofone(); }
   });
   /* app reaberto da memória (sem recarregar): destrava a voz de novo no próximo toque */
-  window.addEventListener("pageshow", (e) => { if (e.persisted) V._sintDestravado = false; });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) { V._sintDestravado = false; V._provada = false; } });
+  /* a voz do iPhone já falou de verdade neste uso do app (depois de voltar do segundo plano)? */
+  V.provada = () => !!V._provada;
 
   /* ---------- Ouvir pelo próprio iPhone (reconhecimento de voz da Apple, sem gastar a IA) ----------
      Resolve com {texto, falou}. Se o aparelho não deixar (erro de permissão/serviço), rejeita com Error(código)
@@ -344,7 +346,7 @@
           if (feito) return;
           feito = true; clearInterval(vigia);
           /* não saiu som nenhum: guarda a resposta e fala no próximo toque na tela */
-          if (!comecou && meu === filaId) { diag("fala muda, aguardando toque"); V._pendente = { texto: t, em: Date.now() }; V._sintDestravado = false; if (V.onMuda) V.onMuda(); }
+          if (!comecou && meu === filaId) { diag("fala muda, aguardando toque"); V._pendente = { texto: t, em: Date.now() }; V._sintDestravado = false; V._provada = false; if (V.onMuda) V.onMuda(); }
           res();
         };
         let limite = setTimeout(ok, 2500 + t.length * 85); // o iPhone às vezes não avisa que terminou
@@ -354,7 +356,7 @@
           const x = new SpeechSynthesisUtterance(texto); x.lang = u.lang; if (u.voice) x.voice = u.voice; x.rate = u.rate; x.pitch = u.pitch;
           const base = t.length - texto.length, g = ++ger; // só a fala mais nova conta (as canceladas são ignoradas)
           x.onboundary = (e) => { if (g !== ger) return; comecou = true; if (e.charIndex != null) pos = base + e.charIndex; };
-          x.onstart = () => { if (g === ger) { comecou = true; V._pendente = null; } };
+          x.onstart = () => { if (g === ger) { comecou = true; V._pendente = null; V._provada = true; } };
           x.onend = () => { if (g !== ger) return; if (Date.now() - inicioFala > 400) comecou = true; ok(); };
           x.onerror = (e) => {
             if (g !== ger) return;
