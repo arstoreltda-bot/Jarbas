@@ -70,6 +70,33 @@ window.J = window.J || {};
   J.dStr = (dt) => dt.toISOString().slice(0, 10);
   J.addDias = (s, n) => { const d = J.dObj(s); d.setUTCDate(d.getUTCDate() + n); return J.dStr(d); };
   J.diaSemana = (s) => J.dObj(s).getUTCDay();
+  /* repetição mensal pelo dia da semana ("toda 2ª quinta do mês", "última sexta do mês").
+     "mensal_sem" = mesma semana do mês da data inicial (1ª a 5ª); "mensal_ult" = último daquele dia da semana no mês. */
+  J.ordemNoMes = (s) => Math.ceil(J.dParts(s).d / 7);
+  J.ultimoNoMes = (s) => J.addDias(s, 7).slice(0, 7) !== s.slice(0, 7);
+  /* n-ésimo dia da semana ds no mês (ym = "AAAA-MM"); ordem -1 = último; null se o mês não tiver */
+  J.nesimoNoMes = function (ym, ds, ordem) {
+    const um = ym + "-01";
+    const p = J.addDias(um, (ds - J.diaSemana(um) + 7) % 7);
+    if (ordem === -1) { let d = p; while (J.addDias(d, 7).slice(0, 7) === ym) d = J.addDias(d, 7); return d; }
+    const d = J.addDias(p, 7 * (ordem - 1));
+    return d.slice(0, 7) === ym ? d : null;
+  };
+  /* a próxima data (>= desde) que é o n-ésimo ds do mês */
+  J.proximaNoMes = function (ds, ordem, desde) {
+    let ym = desde.slice(0, 7);
+    for (let k = 0; k < 24; k++) {
+      const d = J.nesimoNoMes(ym, ds, ordem);
+      if (d && d >= desde) return d;
+      const o = J.dObj(ym + "-01"); o.setUTCMonth(o.getUTCMonth() + 1); ym = J.dStr(o).slice(0, 7);
+    }
+    return null;
+  };
+  /* a data d acontece numa série mensal pelo dia da semana que começou em ini? */
+  J.ocorreNoMes = (repetir, ini, d) => J.diaSemana(d) === J.diaSemana(ini) && (repetir === "mensal_ult" ? J.ultimoNoMes(d) : J.ordemNoMes(d) === J.ordemNoMes(ini));
+  const ORD_P = ["", "primeira", "segunda", "terceira", "quarta", "quinta"];
+  const DS_P = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+  J.rotuloNoMes = (repetir, ini) => { const ds = J.diaSemana(ini), o = ds === 0 || ds === 6; return `${o ? "todo" : "toda"} ${repetir === "mensal_ult" ? (o ? "último" : "última") : ORD_P[J.ordemNoMes(ini)].replace(/a$/, o ? "o" : "a")} ${DS_P[ds]} do mês`; };
   J.minutos = (h) => { const [H, M] = h.split(":").map(Number); return H * 60 + M; };
   J.addMin = (h, min) => { let t = J.minutos(h) + min; t = Math.max(0, Math.min(t, 23 * 60 + 59)); return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
   J.fmtH = (h) => { if (!h) return ""; const [H, M] = h.split(":"); return M === "00" ? `${Number(H)}h` : `${Number(H)}h${M}`; };

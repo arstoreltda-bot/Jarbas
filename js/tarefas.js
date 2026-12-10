@@ -89,7 +89,7 @@
     return { qtd: ((nums[m[1].toLowerCase()] || m[1]) + (m[2] ? " " + m[2] : "")).trim(), titulo: m[3] };
   };
   const hh = (h) => { const m = String(h || "").match(/^(\d{1,2}):(\d{2})/); return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
-  const REPETE = ["diario", "semanal", "mensal"];
+  const REPETE = ["diario", "semanal", "mensal", "mensal_sem", "mensal_ult"];
   T.normalizar = function (t) {
     t = Object.assign({ titulo: "", prazo: "", hora: "", horas: [], lembrete: null, importante: false, notas: "", feita: false, lista: "", qtd: "", repetir: "", dias: [], ate: "", desde: "", feitoAte: 0 }, t || {});
     t.titulo = String(t.titulo || "").trim().replace(/[.!]+$/, "").slice(0, 160);
@@ -160,6 +160,7 @@
     if (d < ini || (t.ate && d > t.ate)) return false;
     if (t.repetir === "diario") return true;
     if (t.repetir === "semanal") return (t.dias && t.dias.length ? t.dias : [J.diaSemana(ini)]).includes(J.diaSemana(d));
+    if (t.repetir === "mensal_sem" || t.repetir === "mensal_ult") return J.ocorreNoMes(t.repetir, ini, d);
     return Number(d.slice(8)) === Number(ini.slice(8));
   };
   /* cada vez (dia + horário) entre de e ate; sem horário = o dia (avisa às 9h) */
@@ -184,6 +185,7 @@
     if (!t.repetir) return "";
     let r;
     if (t.repetir === "diario") r = "todo dia";
+    else if (t.repetir === "mensal_sem" || t.repetir === "mensal_ult") r = J.rotuloNoMes(t.repetir, t.desde || t.prazo);
     else if (t.repetir === "mensal") r = `todo dia ${Number((t.desde || t.prazo).slice(8))}`;
     else {
       const ds = t.dias && t.dias.length ? t.dias : [J.diaSemana(t.desde || t.prazo)];
@@ -407,7 +409,7 @@
     (t.horas && t.horas.length ? t.horas : [t.hora || ""]).forEach(addHora);
     const lerHoras = () => [...horasBox.querySelectorAll("input")].map((i) => i.value).filter(Boolean);
     /* repetir: não / todo dia / dias da semana / todo mês */
-    const rep = el("select", {}, ...[["", "Uma vez"], ["diario", "Todo dia"], ["semanal", "Dias da semana"], ["mensal", "Todo mês"]].map(([v, x]) => el("option", { value: v, text: x })));
+    const rep = el("select", {}, ...[["", "Uma vez"], ["diario", "Todo dia"], ["semanal", "Dias da semana"], ["mensal", "Todo mês (mesmo dia)"], ["mensal_sem", "Todo mês (mesma semana, ex.: 2ª quinta)"], ["mensal_ult", "Todo mês (último dia da semana)"]].map(([v, x]) => el("option", { value: v, text: x })));
     rep.value = t.repetir || "";
     const diasSel = new Set(t.repetir === "semanal" && t.dias && t.dias.length ? t.dias : []);
     const diasBox = el("div", { class: "tf-dias", role: "group", "aria-label": "Dias da semana" });
