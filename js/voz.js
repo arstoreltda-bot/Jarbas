@@ -19,13 +19,22 @@
         ctx.onstatechange = () => { if (tocando && tocando.buffer && ctx.state !== "running" && ctx.state !== "closed") { diag("ctx " + ctx.state); ctx.resume().catch(() => {}); } };
       }
       if (ctx.state === "suspended" || ctx.state === "interrupted") ctx.resume();
-      if (window.speechSynthesis && !V._sintDestravado) {
-        /* Depois de o app ficar em segundo plano (a noite toda, por exemplo), o iPhone trava a voz:
-           a fila fica presa e só volta com um cancelar + uma fala feita dentro de um toque.
-           Por isso isto se repete no primeiro toque depois de cada volta ao app. */
+      if (window.speechSynthesis && V._pendente && Date.now() - V._pendente.em < 5 * 60000) {
+        /* a última resposta não saiu no alto-falante: fala agora, dentro do toque (o iPhone deixa) */
+        const p = V._pendente; V._pendente = null; V._sintDestravado = true;
+        diag("falando a resposta que ficou muda");
+        V.falar(p.texto, { forcar: true, jaFalavel: true, soIphone: true }); // a fala começa já, ainda dentro do toque
+      } else if (window.speechSynthesis && !V._sintDestravado) {
+        /* O iPhone só libera a voz depois de uma fala de verdade feita dentro de um toque
+           (uma fala vazia não conta) e volta a travar depois do segundo plano.
+           Por isso, no primeiro toque de cada uso, falamos "sim" com volume zero (não se ouve). */
         V._sintDestravado = true;
         try { speechSynthesis.cancel(); if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
-        const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
+        const u = new SpeechSynthesisUtterance("sim"); u.lang = "pt-BR"; u.volume = 0; u.rate = 1.5;
+        const v = escolherVozIphone(); if (v) u.voice = v;
+        V._preparo = Date.now();
+        u.onend = u.onerror = () => { V._preparo = 0; };
+        speechSynthesis.speak(u);
       }
     } catch (e) {}
     return ctx;
@@ -260,19 +269,21 @@
     filaId++;
     try { if (tocando && tocando.stop) tocando.stop(); } catch (e) {}
     tocando = null;
-    try { window.speechSynthesis && speechSynthesis.cancel(); } catch (e) {}
+    /* não corta o "sim" mudo que destrava a voz (o iPhone só conta se ele chegar a sair) */
+    const preparando = V._preparo && Date.now() - V._preparo < 1500;
+    try { if (window.speechSynthesis && !preparando) speechSynthesis.cancel(); } catch (e) {}
     if (V.onEstado) V.onEstado(false);
   };
 
   /* fala e resolve quando terminar */
-  V.falar = async function (texto, { forcar = false } = {}) {
+  V.falar = async function (texto, { forcar = false, jaFalavel = false, soIphone = false } = {}) {
     if (!forcar && !V.ligada()) return;
-    const t = V.falavel(texto); if (!t) return;
+    const t = jaFalavel ? String(texto || "") : V.falavel(texto); if (!t) return;
     V.calar(); const meu = filaId;
     if (!gravando && !micStream) sessao("playback"); // depois de ouvir, o iPhone pode ficar no modo gravação e falar mudo
     if (V.onEstado) V.onEstado(true);
     try {
-      if (V.modo() === "premium" && J.gemini.temChave() && J.store.get("gemini.temVoz", true) !== false && Date.now() > premiumPausadoAte) {
+      if (!soIphone && V.modo() === "premium" && J.gemini.temChave() && J.store.get("gemini.temVoz", true) !== false && Date.now() > premiumPausadoAte) {
         try {
           const audio = await Promise.race([J.gemini.falar(t, V.vozPremium()), J.sleep(10000).then(() => { throw new Error("demorou"); })]);
           if (meu !== filaId) return;
@@ -329,14 +340,22 @@
         const v = escolherVozIphone(); if (v) u.voice = v;
         const es = ESTILOS[J.store.get("voz.estilo", "ia")] || ESTILOS.ia; u.rate = es.rate; u.pitch = es.pitch;
         let feito = false, pos = 0, tentativas = 0, vigia = null, comecou = false, religou = false, ger = 0;
-        const ok = () => { if (!feito) { feito = true; clearInterval(vigia); res(); } };
+        const ok = () => {
+          if (feito) return;
+          feito = true; clearInterval(vigia);
+          /* não saiu som nenhum: guarda a resposta e fala no próximo toque na tela */
+          if (!comecou && meu === filaId) { diag("fala muda, aguardando toque"); V._pendente = { texto: t, em: Date.now() }; V._sintDestravado = false; if (V.onMuda) V.onMuda(); }
+          res();
+        };
         let limite = setTimeout(ok, 2500 + t.length * 85); // o iPhone às vezes não avisa que terminou
+        let inicioFala = Date.now();
         const montar = (texto) => {
+          inicioFala = Date.now();
           const x = new SpeechSynthesisUtterance(texto); x.lang = u.lang; if (u.voice) x.voice = u.voice; x.rate = u.rate; x.pitch = u.pitch;
           const base = t.length - texto.length, g = ++ger; // só a fala mais nova conta (as canceladas são ignoradas)
           x.onboundary = (e) => { if (g !== ger) return; comecou = true; if (e.charIndex != null) pos = base + e.charIndex; };
-          x.onstart = () => { if (g === ger) comecou = true; };
-          x.onend = () => { if (g === ger) ok(); };
+          x.onstart = () => { if (g === ger) { comecou = true; V._pendente = null; } };
+          x.onend = () => { if (g !== ger) return; if (Date.now() - inicioFala > 400) comecou = true; ok(); };
           x.onerror = (e) => {
             if (g !== ger) return;
             /* interrompida sem o senhor pedir (toque, rolagem): continua de onde parou */

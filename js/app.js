@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.17.1";
+  const VERSAO = "1.17.2";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -26,6 +26,7 @@
     $("orbe").className = "orbe" + (estadoAtual !== "pronto" ? " " + estadoAtual : "");
   }
   V.onTroca = (motivo) => bolha("jarbas", `Usando a voz do iPhone: ${motivo}. Volto para a Premium sozinho assim que der.`, "tecnico");
+  V.onMuda = () => J.ui.toast("Toque na tela para ouvir a resposta, senhor.");
   V.onEstado = (falando) => { if (falando) estado("falando"); else if (estadoAtual === "falando") estado("pronto"); };
 
   /* ================= conversa ================= */
