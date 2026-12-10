@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.17.5";
+  const VERSAO = "1.18.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -531,6 +531,8 @@
         if (c.lembrete == null && base) c.lembrete = base.lembrete;
         if ((r.compromisso || {}).alarme == null && base) c.alarme = !!base.alarme;
         if (base && base.repetir && !(r.compromisso || {}).repetir && (r.compromisso || {}).repetir !== "nao") { c.repetir = base.repetir; c.ate = (r.compromisso || {}).ate || base.ate || ""; c.excecoes = base.excecoes || []; c = A.normalizar(c); }
+        /* "toda segunda quinta-feira do mês" = 2ª quinta de cada mês (lido do próprio pedido, não só da IA) */
+        c = A.normalizar(J.cerebro.ajustarCompromisso(textoPedido(r), c));
         if (r.alarme === true || (anterior && anterior.alarme && pendente.tipo === "confirmar")) c.alarme = true;
         if (c.lembrete == null && anterior && anterior.lembrete != null && pendente.tipo === "confirmar") c.lembrete = anterior.lembrete;
         const rc = r.compromisso || {};

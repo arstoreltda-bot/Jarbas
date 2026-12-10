@@ -22,7 +22,7 @@
     c.local = String(c.local || "").trim().slice(0, 120);
     c.lembrete = A.normalizarLembrete(c.lembrete);
     c.alarme = !!c.alarme;
-    c.repetir = ["diario", "semanal", "quinzenal", "mensal"].includes(c.repetir) ? c.repetir : "";
+    c.repetir = ["diario", "semanal", "quinzenal", "mensal", "mensal_sem", "mensal_ult"].includes(c.repetir) ? c.repetir : "";
     c.ate = c.repetir && /^\d{4}-\d{2}-\d{2}$/.test(c.ate || "") && c.ate >= c.data ? c.ate : "";
     c.excecoes = c.repetir && Array.isArray(c.excecoes) ? [...new Set(c.excecoes.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort().slice(-200) : [];
     return c;
@@ -47,6 +47,7 @@
   const DIAS_P = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
   A.rotuloRepetir = function (c) {
     if (!c.repetir) return "";
+    if (c.repetir === "mensal_sem" || c.repetir === "mensal_ult") return J.rotuloNoMes(c.repetir, c.dataSerie || c.data) + (c.ate ? ` até ${J.rotuloDia(c.ate).replace(/^.* · /, "")}` : "");
     const ds = J.diaSemana(c.dataSerie || c.data), dia = DIAS_P[ds];
     const t = c.repetir === "diario" ? "todo dia" : c.repetir === "semanal" ? (ds === 0 || ds === 6 ? "todo " : "toda ") + dia : c.repetir === "quinzenal" ? `a cada 2 semanas (${dia})` : `todo dia ${Number((c.dataSerie || c.data).slice(8))}`;
     return t + (c.ate ? ` até ${J.rotuloDia(c.ate).replace(/^.* · /, "")}` : "");
@@ -55,6 +56,10 @@
     if (c.repetir === "diario") return J.addDias(inicio, n);
     if (c.repetir === "semanal") return J.addDias(inicio, 7 * n);
     if (c.repetir === "quinzenal") return J.addDias(inicio, 14 * n);
+    if (c.repetir === "mensal_sem" || c.repetir === "mensal_ult") {
+      const o = J.dObj(inicio.slice(0, 8) + "01"); o.setUTCMonth(o.getUTCMonth() + n);
+      return J.nesimoNoMes(J.dStr(o).slice(0, 7), J.diaSemana(inicio), c.repetir === "mensal_ult" ? -1 : J.ordemNoMes(inicio));
+    }
     const o = J.dObj(inicio), dia = o.getUTCDate(); o.setUTCDate(1); o.setUTCMonth(o.getUTCMonth() + n);
     const ult = new Date(Date.UTC(o.getUTCFullYear(), o.getUTCMonth() + 1, 0)).getUTCDate();
     if (dia > ult) return null; // mês sem esse dia: pula
@@ -67,7 +72,7 @@
       if (!c.repetir) { if (c.data >= de && c.data <= ate) out.push(c); return; }
       const fim = c.ate && c.ate < ate ? c.ate : ate;
       const exc = new Set(c.excecoes || []);
-      const tam = c.repetir === "diario" ? 1 : c.repetir === "semanal" ? 7 : c.repetir === "quinzenal" ? 14 : 28;
+      const tam = c.repetir === "diario" ? 1 : c.repetir === "semanal" ? 7 : c.repetir === "quinzenal" ? 14 : 31; // mensais: 31 para nunca pular um mês
       let n = Math.max(0, Math.floor((J.dObj(de) - J.dObj(c.data)) / 86400000 / tam) - 1);
       for (let k = 0; k < 800; k++, n++) {
         const d = passo(c, c.data, n);
@@ -204,7 +209,7 @@
     else if (!LEMBRETES.some(([v]) => String(v) === atual)) lem.append(el("option", { value: atual, text: J.rotuloLembrete(Number(atual)).replace(/^aviso /, "") }));
     lem.value = atual;
     const horas = el("div", { class: "duas" }, campo("Início", ini), campo("Fim", fim));
-    const repetir = el("select", {}, ...[["", "Não repete"], ["diario", "Todo dia"], ["semanal", "Toda semana"], ["quinzenal", "A cada 2 semanas"], ["mensal", "Todo mês"]].map(([v, t]) => el("option", { value: v, text: t }))); repetir.value = c.repetir || "";
+    const repetir = el("select", {}, ...[["", "Não repete"], ["diario", "Todo dia"], ["semanal", "Toda semana"], ["quinzenal", "A cada 2 semanas"], ["mensal", "Todo mês (mesmo dia)"], ["mensal_sem", "Todo mês (mesma semana, ex.: 2ª quinta)"], ["mensal_ult", "Todo mês (último dia da semana)"]].map(([v, t]) => el("option", { value: v, text: t }))); repetir.value = c.repetir || "";
     const ate = el("input", { type: "date", value: c.ate || "" });
     const blocoAte = campo("Até (vazio = para sempre)", ate);
     const syncRep = () => { blocoAte.hidden = !repetir.value; }; repetir.onchange = syncRep; syncRep();
