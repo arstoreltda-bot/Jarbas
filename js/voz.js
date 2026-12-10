@@ -20,7 +20,11 @@
       }
       if (ctx.state === "suspended" || ctx.state === "interrupted") ctx.resume();
       if (window.speechSynthesis && !V._sintDestravado) {
+        /* Depois de o app ficar em segundo plano (a noite toda, por exemplo), o iPhone trava a voz:
+           a fila fica presa e só volta com um cancelar + uma fala feita dentro de um toque.
+           Por isso isto se repete no primeiro toque depois de cada volta ao app. */
         V._sintDestravado = true;
+        try { speechSynthesis.cancel(); if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
         const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
       }
     } catch (e) {}
@@ -63,7 +67,11 @@
     if (!gravando) sessao("playback");
   }
   V.soltarMicrofone = soltarMicrofone;
-  document.addEventListener("visibilitychange", () => { if (document.hidden && !gravando) soltarMicrofone(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { V._sintDestravado = false; if (!gravando) soltarMicrofone(); }
+  });
+  /* app reaberto da memória (sem recarregar): destrava a voz de novo no próximo toque */
+  window.addEventListener("pageshow", (e) => { if (e.persisted) V._sintDestravado = false; });
 
   /* ---------- Ouvir pelo próprio iPhone (reconhecimento de voz da Apple, sem gastar a IA) ----------
      Resolve com {texto, falou}. Se o aparelho não deixar (erro de permissão/serviço), rejeita com Error(código)
@@ -261,6 +269,7 @@
     if (!forcar && !V.ligada()) return;
     const t = V.falavel(texto); if (!t) return;
     V.calar(); const meu = filaId;
+    if (!gravando && !micStream) sessao("playback"); // depois de ouvir, o iPhone pode ficar no modo gravação e falar mudo
     if (V.onEstado) V.onEstado(true);
     try {
       if (V.modo() === "premium" && J.gemini.temChave() && J.store.get("gemini.temVoz", true) !== false && Date.now() > premiumPausadoAte) {
@@ -286,9 +295,17 @@
     }
   };
 
-  function tocarPcm({ pcm, taxa }, meu) {
+  async function tocarPcm(audio, meu) {
+    /* som do iPhone suspenso (app voltou do segundo plano): tenta retomar; se não der, usa a voz do iPhone */
+    const ac = V.ctx(); if (!ac) throw new Error("sem som");
+    if (ac.state !== "running") {
+      try { await Promise.race([ac.resume(), J.sleep(1000)]); } catch (e) {}
+      if (ac.state !== "running") { diag("ctx " + ac.state + ", usando voz do iPhone"); throw new Error("som suspenso"); }
+    }
+    return tocarBuffer(ac, audio, meu);
+  }
+  function tocarBuffer(ac, { pcm, taxa }, meu) {
     return new Promise((res) => {
-      const ac = V.ctx(); if (!ac) return res();
       const buf = ac.createBuffer(1, pcm.length, taxa); const ch = buf.getChannelData(0);
       for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
       /* suaviza começo e fim (evita estalo/chiado no final) */
@@ -311,15 +328,17 @@
         const u = new SpeechSynthesisUtterance(t); u.lang = "pt-BR";
         const v = escolherVozIphone(); if (v) u.voice = v;
         const es = ESTILOS[J.store.get("voz.estilo", "ia")] || ESTILOS.ia; u.rate = es.rate; u.pitch = es.pitch;
-        let feito = false, pos = 0, tentativas = 0, vigia = null;
+        let feito = false, pos = 0, tentativas = 0, vigia = null, comecou = false, religou = false, ger = 0;
         const ok = () => { if (!feito) { feito = true; clearInterval(vigia); res(); } };
         let limite = setTimeout(ok, 2500 + t.length * 85); // o iPhone às vezes não avisa que terminou
         const montar = (texto) => {
           const x = new SpeechSynthesisUtterance(texto); x.lang = u.lang; if (u.voice) x.voice = u.voice; x.rate = u.rate; x.pitch = u.pitch;
-          const base = t.length - texto.length;
-          x.onboundary = (e) => { if (e.charIndex != null) pos = base + e.charIndex; };
-          x.onend = ok;
+          const base = t.length - texto.length, g = ++ger; // só a fala mais nova conta (as canceladas são ignoradas)
+          x.onboundary = (e) => { if (g !== ger) return; comecou = true; if (e.charIndex != null) pos = base + e.charIndex; };
+          x.onstart = () => { if (g === ger) comecou = true; };
+          x.onend = () => { if (g === ger) ok(); };
           x.onerror = (e) => {
+            if (g !== ger) return;
             /* interrompida sem o senhor pedir (toque, rolagem): continua de onde parou */
             if (meu === filaId && !feito && tentativas < 3 && e && (e.error === "interrupted" || e.error === "canceled")) {
               tentativas++; diag("fala " + e.error + " em " + pos);
@@ -330,6 +349,13 @@
           };
           return x;
         };
+        /* nem começou a falar (voz do iPhone travada): limpa a fila e tenta de novo */
+        const religar = () => {
+          religou = true; ger++; diag("fala não começou, tentando de novo"); inicioVigia = Date.now();
+          try { speechSynthesis.cancel(); if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+          clearTimeout(limite); limite = setTimeout(ok, 3000 + t.length * 85);
+          setTimeout(() => { if (meu === filaId && !feito) speechSynthesis.speak(montar(t)); }, 150);
+        };
         if (meu !== filaId) return res();
         tocando = { stop: () => { feito = true; clearInterval(vigia); speechSynthesis.cancel(); res(); } };
         speechSynthesis.speak(montar(t));
@@ -337,10 +363,14 @@
         vigia = setInterval(() => {
           if (meu !== filaId || feito) return clearInterval(vigia);
           if (speechSynthesis.paused) { diag("fala pausada"); speechSynthesis.resume(); return; }
+          /* o iPhone diz que está falando, mas nada sai (fila presa): destrava e fala de novo, uma vez */
+          if (!comecou && !religou && Date.now() - inicioVigia > 3000) { religar(); return; }
           /* o iPhone às vezes corta a fala sem avisar: se calou antes do fim, continua de onde parou */
           if (!speechSynthesis.speaking && !speechSynthesis.pending && Date.now() - inicioVigia > 800) {
             if (++parada < 2) return;
             parada = 0;
+            /* nem começou a falar (voz do iPhone travada): limpa a fila e tenta de novo, uma vez */
+            if (!comecou && !religou) { religar(); return; }
             const resto = t.slice(pos).replace(/^[\s.,;:!?]+/, "");
             if (tentativas < 3 && resto.trim().split(/\s+/).length >= 2 && pos > 0) {
               tentativas++; diag("fala cortada em " + pos); inicioVigia = Date.now();
