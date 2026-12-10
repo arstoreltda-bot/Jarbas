@@ -9,16 +9,17 @@ function montar({ travado = 0, semEventos = false } = {}) {
   const sint = {
     falas: [], cancelados: 0, travado, speaking: false, pending: false, paused: false,
     speak(u) {
-      this.falas.push(u.text);
+      this.falas.push(u.text); this.ultima = u;
       if (this.travado > 0) { this.travado--; this.speaking = true; return; } // diz que fala, mas fica mudo
       this.speaking = true;
       setTimeout(() => { if (!semEventos && u.onstart) u.onstart({}); }, 10);
-      setTimeout(() => { this.speaking = false; if (u.onend) u.onend({}); }, 60);
+      setTimeout(() => { this.speaking = false; if (u.onend) u.onend({}); }, 500);
     },
-    cancel() { this.cancelados++; this.speaking = false; },
+    cancel() { this.cancelados++; this.speaking = false; this.falas.push("<cancel>"); },
     resume() { this.paused = false; },
     getVoices: () => [],
   };
+  sint.reais = () => sint.falas.filter((f) => f !== "<cancel>").length;
   class U { constructor(t) { this.text = t; } }
   const mem = {};
   const ctx = {
@@ -43,39 +44,39 @@ async function caso(nome, fn) {
   await caso("fala normal: uma vez só", async () => {
     const { V, sint } = montar();
     await V.falar("Bom dia, senhor. Sua agenda está livre.");
-    assert.deepStrictEqual(sint.falas, ["Bom dia, senhor. Sua agenda está livre."]);
+    assert.deepStrictEqual(sint.falas.filter((f) => f !== "<cancel>"), ["Bom dia, senhor. Sua agenda está livre."]);
   });
 
   await caso("voz travada (primeira do dia): destrava e fala de novo", async () => {
     const { V, sint } = montar({ travado: 1 });
     await V.falar("Bom dia, senhor. Sua agenda está livre.");
-    assert.strictEqual(sint.falas.length, 2, "devia tentar falar de novo");
+    assert.strictEqual(sint.falas.filter((f) => f !== "<cancel>").length, 2, "devia tentar falar de novo");
     assert.ok(sint.cancelados >= 2, "devia limpar a fila presa");
   });
 
   await caso("toque depois de voltar ao app destrava a voz de novo", async () => {
     const { V, sint, ctx, ouvintes } = montar();
-    V.destravar(); const c1 = sint.cancelados, f1 = sint.falas.length;
-    V.destravar(); assert.strictEqual(sint.falas.length, f1, "sem sair do app não repete");
+    V.destravar(); const c1 = sint.cancelados, f1 = sint.reais();
+    V.destravar(); assert.strictEqual(sint.reais(), f1, "sem sair do app não repete");
     ctx.document.hidden = true; ouvintes.doc.visibilitychange();
     ctx.document.hidden = false; ouvintes.doc.visibilitychange();
     V.destravar();
-    assert.strictEqual(sint.falas.length, f1 + 1, "devia destravar de novo após o segundo plano");
+    assert.strictEqual(sint.reais(), f1 + 1, "devia destravar de novo após o segundo plano");
     assert.ok(sint.cancelados > c1, "devia limpar a fila");
   });
 
   await caso("app reaberto da memória também destrava", async () => {
     const { V, sint, ouvintes } = montar();
-    V.destravar(); const f1 = sint.falas.length;
+    V.destravar(); const f1 = sint.reais();
     ouvintes.win.pageshow({ persisted: true });
     V.destravar();
-    assert.strictEqual(sint.falas.length, f1 + 1);
+    assert.strictEqual(sint.reais(), f1 + 1);
   });
 
   await caso("sem evento de início mas terminou: não repete", async () => {
     const { V, sint } = montar({ semEventos: true });
     await V.falar("Sim, senhor.");
-    assert.strictEqual(sint.falas.length, 1);
+    assert.strictEqual(sint.falas.filter((f) => f !== "<cancel>").length, 1);
   });
 
   await caso("mudo: não fala", async () => {
@@ -84,6 +85,31 @@ async function caso(nome, fn) {
     V.ligada = () => false;
     await V.falar("Teste");
     assert.strictEqual(sint.falas.length, f1);
+  });
+
+  await caso("preparo: fala 'sim' com volume zero e não é cortado logo em seguida", async () => {
+    const { V, sint } = montar();
+    V.destravar();
+    const u = sint.ultima;
+    assert.strictEqual(u.text, "sim"); assert.strictEqual(u.volume, 0);
+    const c = sint.cancelados; V.calar();
+    assert.strictEqual(sint.cancelados, c, "o calar não pode cortar o preparo");
+  });
+
+  await caso("resposta que ficou muda: fala no próximo toque, dentro do toque", async () => {
+    const { V, sint } = montar({ travado: 2 });
+    let avisou = 0; V.onMuda = () => avisou++;
+    await V.falar("Bom dia, senhor. Sua agenda está livre.");
+    assert.strictEqual(avisou, 1, "devia avisar para tocar na tela");
+    sint.travado = 0;
+    const antes = sint.falas.filter((f) => f !== "<cancel>").length;
+    V.destravar(); // toque na tela
+    const depois = sint.falas.filter((f) => f !== "<cancel>");
+    assert.strictEqual(depois.length, antes + 1, "devia falar já, no mesmo toque");
+    assert.strictEqual(depois[depois.length - 1], "Bom dia, senhor. Sua agenda está livre.");
+    await new Promise((r) => setTimeout(r, 700));
+    const n = sint.falas.length; V.destravar();
+    assert.strictEqual(sint.falas.length, n, "não repete de novo");
   });
 
   console.log(`voz: ${ok} ok, ${falhas} falha(s)`);
