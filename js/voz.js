@@ -105,13 +105,25 @@
     if (!Reconhecedor) return Promise.reject(new Error("indisponivel"));
     V.calar();
     soltarMicrofone(); // o reconhecimento da Apple precisa do microfone livre
-    const { esperaInicial = 20000, silencio = Infinity, maximo = 300000, onTexto, onFala } = opcoes;
+    const { esperaInicial = 20000, silencio = Infinity, maximo = 300000, onTexto, onFala, onPronto } = opcoes;
     const rec = new Reconhecedor();
     rec.lang = "pt-BR"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
     let acabou = false, texto = "", parcial = "", falou = false, cancelado = false, comecou = false, fim, falhou, tSil, tIni, tMax;
     const limpar = () => { clearTimeout(tSil); clearTimeout(tIni); clearTimeout(tMax); };
     const pronto = new Promise((ok, erro) => { fim = ok; falhou = erro; });
-    rec.onstart = () => { comecou = true; };
+    /* O microfone só está ouvindo de verdade quando o iPhone avisa (audiostart). Se ele pediu a permissão
+       antes (o senhor tocou em Permitir), isso demora: o tempo de espera só conta a partir daí, e se a
+       primeira escuta depois da permissão não captar nada, o app abre o microfone de novo sozinho. */
+    let tChamou = Date.now(), tComecou = 0, tOuvindo = 0, pediuPermissao = false;
+    const ouvindo = () => {
+      if (tOuvindo) return; tOuvindo = Date.now();
+      pediuPermissao = Math.min(tOuvindo, tComecou || tOuvindo) - tChamou > 900;
+      if (pediuPermissao) diag("microfone liberado após " + (tOuvindo - tChamou) + " ms");
+      clearTimeout(tIni); tIni = setTimeout(() => { if (!falou) controle.parar(); }, esperaInicial);
+      onPronto && onPronto();
+    };
+    const semNada = () => ({ texto: "", falou: false, mudo: pediuPermissao || !tOuvindo });
+    rec.onaudiostart = ouvindo;
     rec.onresult = (ev) => {
       /* refaz o texto com todos os resultados (o Safari às vezes repete trechos no modo contínuo) */
       let finais = [], inter = "";
@@ -121,6 +133,7 @@
       }
       texto = finais.join(" "); parcial = inter;
       const tudo = (texto + " " + parcial).trim();
+      if (tudo && !tOuvindo) ouvindo();
       if (tudo && !falou) { falou = true; clearTimeout(tIni); onFala && onFala(); }
       onTexto && onTexto(tudo);
       if (silencio !== Infinity) { clearTimeout(tSil); tSil = setTimeout(() => controle.parar(), silencio); }
@@ -137,15 +150,18 @@
       limpar(); if (acabou) return; acabou = true;
       if (cancelado) return fim(null);
       const final = (texto + " " + parcial).replace(/\s+/g, " ").trim();
-      fim({ texto: final, falou: !!final });
+      fim(final ? { texto: final, falou: true } : semNada());
     };
+    tChamou = Date.now();
     try { rec.start(); } catch (e) { return Promise.reject(new Error("indisponivel")); }
-    tIni = setTimeout(() => { if (!falou) controle.parar(); }, esperaInicial);
+    /* se o iPhone não avisar o início (versões antigas), conta a partir do onstart ou de 1,5 s */
+    rec.onstart = () => { comecou = true; tComecou = Date.now(); setTimeout(ouvindo, 1500); };
+    tIni = setTimeout(() => { if (!falou) controle.parar(); }, esperaInicial + 60000); // segurança enquanto pede a permissão
     tMax = setTimeout(() => controle.parar(), maximo);
     const controle = {
       pronto,
       /* tocou em Enviar: o iPhone às vezes demora segundos para fechar; usa o que já entendeu em até 0,6 s */
-      parar() { try { rec.stop(); } catch (e) {} setTimeout(() => { if (acabou || cancelado) return; acabou = true; limpar(); try { rec.abort(); } catch (e) {} const f = (texto + " " + parcial).replace(/\s+/g, " ").trim(); fim({ texto: f, falou: !!f }); }, 600); },
+      parar() { try { rec.stop(); } catch (e) {} setTimeout(() => { if (acabou || cancelado) return; acabou = true; limpar(); try { rec.abort(); } catch (e) {} const f = (texto + " " + parcial).replace(/\s+/g, " ").trim(); fim(f ? { texto: f, falou: true } : semNada()); }, 600); },
       cancelar() { cancelado = true; limpar(); try { rec.abort(); } catch (e) {} fim(null); },
     };
     return Promise.resolve(controle);

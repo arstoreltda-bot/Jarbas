@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.17.4";
+  const VERSAO = "1.17.5";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -935,8 +935,9 @@
   }
   async function ouvirPeloIphone({ auto = false, nova = false } = {}) {
     const ov = $("escuta"), orbeG = $("escuta-orbe"), txt = $("escuta-txt");
-    const inicial = auto ? "Pode responder, senhor…" : "Ouvindo, senhor…";
-    txt.textContent = inicial;
+    const inicial = nova ? "Pode falar agora, senhor…" : auto ? "Pode responder, senhor…" : "Ouvindo, senhor…";
+    let pronto = false;
+    txt.textContent = "Um instante, senhor…"; // só pede para falar quando o microfone já estiver ouvindo
     ov.hidden = false; estado("ouvindo"); orbeG.classList.add("pulsando");
     if (!auto && !nova) { V.som("ouvir"); await J.sleep(160); }
     const fechar = () => { ov.hidden = true; orbeG.classList.remove("pulsando"); orbeG.style.transform = ""; estado(); };
@@ -946,7 +947,8 @@
         esperaInicial: auto ? 6000 : 20000,
         silencio: auto ? 2200 : Infinity,
         maximo: auto ? 60000 : 300000,
-        onTexto: (t) => { txt.textContent = t ? "“" + (t.length > 140 ? "…" + t.slice(-140) : t) + "”" : inicial; },
+        onPronto: () => { pronto = true; if (!/^“/.test(txt.textContent)) txt.textContent = inicial; },
+        onTexto: (t) => { txt.textContent = t ? "“" + (t.length > 140 ? "…" + t.slice(-140) : t) + "”" : pronto ? inicial : "Um instante, senhor…"; },
       });
       res = await escuta.pronto;
     } catch (e) {
@@ -958,6 +960,8 @@
     }
     escuta = null; fechar();
     if (!res) return; // cancelado
+    /* depois de tocar em Permitir o iPhone às vezes não capta a primeira fala: abre de novo sozinho, uma vez */
+    if (!res.falou && res.mudo && !nova) return ouvirPeloIphone({ auto, nova: true });
     if (!res.falou) { if (!auto) dizer("Não ouvi nada, senhor. Toque no microfone e fale de novo, por favor.", { guardar: false }); return; }
     V.som("fim");
     processar({ texto: res.texto, voz: true });
