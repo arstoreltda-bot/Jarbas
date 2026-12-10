@@ -22,8 +22,39 @@
   };
   S.linkApp = () => `ntfy://ntfy.sh/${S.topico()}`;
   S.linkWeb = () => `${SERVIDOR}/${S.topico()}`;
+  /* diagnóstico: último envio ao ntfy (aparece em Ajustes › Lembretes) */
+  S.registrar = function (estado) { J.store.set("ntfy.diag", { estado, em: Date.now(), cortados: (J.store.get("ntfy.diag", {}) || {}).cortados || 0 }); };
+  S.diagnostico = () => J.store.get("ntfy.diag", null);
   const agendados = () => J.store.get("ntfy.agendados", {});   // seq -> {quando, id}
   const salvarAgendados = (x) => J.store.set("ntfy.agendados", x);
+
+  /* Limite do ntfy.sh grátis (desde 27/11/2026): o servidor só repassa ao iPhone (Firebase/APNs) uns 10 avisos
+     seguidos por canal e depois 1 a cada 6 min; por aparelho, 5 seguidos e depois 1 por minuto. O que passa disso
+     fica só dentro do app ntfy, SEM tocar. Por isso o Jarbas planeja os envios com folga: primeiro os avisos
+     principais, depois os "a cada X", e as repetições ("de novo") só entram se couberem. */
+  S.LIMITE = { canal: { burst: 8, refil: 6 * 60000 }, aparelho: { burst: 4, refil: 60000 } };
+  function cabe(lista) {
+    const b = { canal: { t: S.LIMITE.canal.burst, ult: null }, aparelho: { t: S.LIMITE.aparelho.burst, ult: null } };
+    const ord = lista.slice().sort((x, y) => x.quando - y.quando);
+    for (const it of ord) {
+      for (const k of ["canal", "aparelho"]) {
+        const L = S.LIMITE[k], x = b[k];
+        if (x.ult != null) x.t = Math.min(L.burst, x.t + (it.quando - x.ult) / L.refil);
+        x.ult = it.quando;
+        if (x.t < 1 - 1e-9) return false;
+        x.t -= 1;
+      }
+    }
+    return true;
+  }
+  /* recebe [{seq, quando, nivel}] (nivel 0 = aviso principal, 1 = "a cada X", 2+ = repetições) e devolve os seqs que cabem */
+  S.plano = function (itens) {
+    const ord = itens.slice().sort((x, y) => x.nivel - y.nivel || x.quando - y.quando);
+    const aceitos = [];
+    const cortados = [];
+    for (const it of ord) { aceitos.push(it); if (!cabe(aceitos)) { aceitos.pop(); cortados.push(it); } }
+    return { aceitos: new Set(aceitos.map((x) => x.seq)), cortados };
+  };
 
   function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 
@@ -32,8 +63,14 @@
     const corpo = { topic: S.topico(), title: titulo, message: texto, priority: prioridade, tags: ["bell"], click: location.href.split("#")[0].split("?")[0] };
     if (quando && quando - Date.now() > MIN_ANTEC) corpo.delay = String(Math.floor(quando / 1000));
     if (seq) corpo.sequence_id = seq;
-    const r = await fetch(SERVIDOR + "/", { method: "POST", body: JSON.stringify(corpo) });
-    if (!r.ok) throw new Error("ntfy " + r.status);
+    let r;
+    try { r = await fetch(SERVIDOR + "/", { method: "POST", body: JSON.stringify(corpo) }); }
+    catch (e) { S.registrar("sem internet"); throw e; }
+    if (!r.ok) {
+      const motivo = r.status === 429 ? "limite do ntfy (429)" : "erro " + r.status;
+      S.registrar(motivo); const err = new Error("ntfy " + r.status); err.status = r.status; err.motivo = motivo; throw err;
+    }
+    S.registrar("ok");
     return r.json().catch(() => ({}));
   };
   /* cancela um aviso agendado (antes de ser entregue) */
@@ -76,11 +113,15 @@
           const quando = inicio - m * 60000;
           if (quando < agora + MIN_ANTEC || quando > agora + JANELA) return;
           const seq = "j" + hash([c.id, c.titulo, c.data, c.inicio, c.local, m].join("|")) + Math.round(m * 60);
-          desejados[seq] = { quando, c, m };
+          desejados[seq] = { quando, c, m, nivel: c.periodico ? 1 : 0 };
           /* repetições: o aviso volta a tocar a cada minuto, para não passar despercebido */
-          for (let k = 1; !c.periodico && k <= S.repeticoes(); k++) desejados[seq + "r" + k] = { quando: quando + k * 60000, c, m, repeticao: k };
+          for (let k = 1; !c.periodico && k <= S.repeticoes(); k++) desejados[seq + "r" + k] = { quando: quando + k * 60000, c, m, repeticao: k, nivel: 1 + k };
         });
       });
+      /* respeita o limite do ntfy grátis: o que não cabe não é enviado (senão chegaria sem tocar) */
+      const plano = S.plano(Object.keys(desejados).map((seq) => ({ seq, quando: desejados[seq].quando, nivel: desejados[seq].nivel })));
+      for (const seq of Object.keys(desejados)) if (!plano.aceitos.has(seq)) delete desejados[seq];
+      const d = S.diagnostico() || {}; J.store.set("ntfy.diag", Object.assign({}, d, { cortados: plano.cortados.length }));
       const feitos = agendados();
       // cancela os que não valem mais (compromisso apagado ou alterado)
       for (const seq of Object.keys(feitos)) {

@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.17.2";
+  const VERSAO = "1.17.3";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -1134,12 +1134,15 @@
     const testar = (seg) => async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try { await AV.teste(seg); J.ui.toast(seg ? `Aviso de teste chega em ${seg} s. Pode bloquear a tela.` : "Aviso de teste enviado"); }
-      catch (err) { J.ui.toast("Não consegui enviar. Confira a internet."); }
-      b.disabled = false;
+      catch (err) { J.ui.toast(err && err.status === 429 ? "O ntfy grátis bloqueou por excesso de avisos. Tente de novo em 1 hora." : err && err.status ? `O ntfy recusou (erro ${err.status}).` : "Não consegui enviar. Confira a internet."); }
+      b.disabled = false; renderAjustes();
     };
+    const diag = AV.diagnostico();
+    const linhaDiag = avOn && diag ? linha("Último envio ao ntfy", (diag.estado === "ok" ? "Funcionando" : "Falhou: " + diag.estado) + " · " + new Date(diag.em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + (diag.cortados ? ` · ${diag.cortados} aviso(s) extra(s) cortado(s) para caber no limite grátis` : ""), el("span", { class: "pilula" + (diag.estado === "ok" ? "" : " nao"), text: diag.estado === "ok" ? "OK" : "Erro" })) : null;
     const avisos = el("div", { class: "grupo" },
       linha("Avisos com o app fechado", avOn ? "Ligado: os lembretes chegam pelo app ntfy, mesmo com a tela bloqueada" : "Chegam mesmo com o Jarbas fechado e a tela bloqueada", interruptor(avOn, (v) => { AV.ligar(v); renderAjustes(); J.ui.toast(v ? "Avisos ligados" : "Avisos desligados"); }, "Avisos com o app fechado")),
-      linha("Repetir o aviso", "Toca de novo a cada minuto, para não passar despercebido", selecao([["0", "Não repetir"], ["1", "1 vez"], ["2", "2 vezes"], ["3", "3 vezes"], ["5", "5 vezes"]], String(AV.repeticoes()), (v) => { J.store.set("ntfy.repetir", Number(v)); AV.sincronizarTudo(); }, "Repetir o aviso")),
+      linhaDiag,
+      linha("Repetir o aviso", "Toca de novo a cada minuto. O ntfy grátis só toca uns 10 avisos por hora; se passar disso, corto as repetições primeiro", selecao([["0", "Não repetir"], ["1", "1 vez"], ["2", "2 vezes"], ["3", "3 vezes"], ["5", "5 vezes"]], String(AV.repeticoes()), (v) => { J.store.set("ntfy.repetir", Number(v)); AV.sincronizarTudo(); }, "Repetir o aviso")),
       linha("Alarme do Relógio", J.store.get("atalho.ok") ? "Pronto: peça \"com alarme\" e eu crio no Relógio" : "Para tocar como despertador (uma vez só)", el("button", { class: "btn", type: "button", text: J.store.get("atalho.ok") ? "Testar" : "Configurar", onclick: () => J.store.get("atalho.ok") ? abrirAtalho(hhmm(Date.now() + 120000), "Teste do Jarbas") : mostrarAtalho() })),
       linha("Passo a passo", "Instalar o ntfy e ligar ao Jarbas (uma vez só)", el("button", { class: "btn", type: "button", text: "Ver", onclick: mostrarNtfy })),
       linha("Testar agora", null, el("button", { class: "btn", type: "button", text: "Enviar", onclick: testar(0) })),
