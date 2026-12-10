@@ -24,22 +24,34 @@
         const p = V._pendente; V._pendente = null; V._sintDestravado = true;
         diag("falando a resposta que ficou muda");
         V.falar(p.texto, { forcar: true, jaFalavel: true, soIphone: true }); // a fala começa já, ainda dentro do toque
-      } else if (window.speechSynthesis && !V._sintDestravado) {
-        /* O iPhone só libera a voz depois de uma fala de verdade feita dentro de um toque
-           (uma fala vazia não conta) e volta a travar depois do segundo plano.
-           Por isso, no primeiro toque de cada uso, falamos "sim" com volume zero (não se ouve). */
-        V._sintDestravado = true;
-        try { speechSynthesis.cancel(); if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
-        const u = new SpeechSynthesisUtterance("sim"); u.lang = "pt-BR"; u.volume = 0; u.rate = 1.5;
-        const v = escolherVozIphone(); if (v) u.voice = v;
-        V._preparo = Date.now();
-        u.onend = u.onerror = () => { V._preparo = 0; };
-        speechSynthesis.speak(u);
       }
     } catch (e) {}
     return ctx;
   };
   V.ctx = () => ctx || V.destravar();
+
+  /* Desde que o iPhone passou a transcrever a fala (v1.11.0), a primeira resposta depois de abrir o app
+     saía muda: o reconhecimento de voz da Apple ocupa o áudio antes de a voz do Jarbas ter falado
+     alguma vez, e ela só voltava depois de uma fala feita num toque (o que o botão de mudo fazia).
+     Aqui, no toque do microfone, o app faz isso sem som: uma palavra quase sem volume, e espera
+     ela terminar antes de começar a ouvir. Só na primeira vez de cada uso do app. */
+  V.prepararVoz = function () {
+    if (!window.speechSynthesis || V._provada || !V.ligada()) return Promise.resolve();
+    return new Promise((ok) => {
+      let fim = false;
+      const acabar = () => { if (!fim) { fim = true; V._preparo = 0; ok(); } };
+      try {
+        speechSynthesis.cancel(); if (speechSynthesis.paused) speechSynthesis.resume();
+        const u = new SpeechSynthesisUtterance("ok"); u.lang = "pt-BR"; u.volume = 0.01; u.rate = 1.4;
+        const v = escolherVozIphone(); if (v) u.voice = v;
+        u.onstart = () => { V._provada = true; diag("voz preparada"); };
+        u.onend = u.onerror = () => setTimeout(acabar, 80);
+        V._preparo = Date.now();
+        speechSynthesis.speak(u);
+        setTimeout(() => { if (!fim) diag("preparo sem resposta"); acabar(); }, 1500);
+      } catch (e) { acabar(); }
+    });
+  };
   function diag(t) { try { const l = J.store.get("voz.diag", []); l.push(new Date().toISOString().slice(11, 19) + " " + t); J.store.set("voz.diag", l.slice(-20)); } catch (e) {} }
   function sessao(tipo) { try { if (navigator.audioSession && navigator.audioSession.type !== tipo) navigator.audioSession.type = tipo; } catch (e) {} }
 

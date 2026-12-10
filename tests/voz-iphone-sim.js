@@ -47,7 +47,8 @@ const MOCK = () => {
   await p.waitForTimeout(4000);
   const log = await p.evaluate(() => window.__log);
   const falas = log.filter(x => x.fala && String(x.fala).trim());
-  const resposta = falas.filter(x => !/^Pois não|^sim$/.test(x.fala)).pop();
+  const resposta = falas.filter(x => x.vol >= 0.5).pop();
+  console.log("FALAS AUDÍVEIS ALÉM DA RESPOSTA:", falas.filter(x => x.vol >= 0.5 && x !== resposta).map(x => x.fala));
   const ouvidas = log.filter(x => x.ouviu).map(x => x.ouviu);
   console.log("erros:", errs);
   console.log("log:", JSON.stringify(log).slice(0,800)); console.log("falas:", falas.map(x => `${x.fala.slice(0, 50)} | gesto=${x.gesto} vol=${x.vol}`));

@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.17.3";
+  const VERSAO = "1.17.4";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -879,8 +879,7 @@
     try { await executar(r, porVoz); if (r.tecnico) bolha("jarbas", r.tecnico, "tecnico"); } catch (e) { console.error(e); }
   }
   function enviarTexto(t) { t = String(t || "").trim(); if (!t) return; if (escuta) escuta.cancelar(); if (ocupado) { J.ui.toast("Um instante, senhor…"); return; }
-    /* primeira mensagem depois de abrir/voltar ao app: fala "Pois não, senhor" no toque para o iPhone liberar a voz */
-    if (V.ligada() && !V.provada()) { V._preparo = 0; V.calar(); V.destravar(); V.falar("Pois não, senhor.", { soIphone: true }).then(() => processar({ texto: t })); return; }
+    if (!V.provada()) { V.destravar(); V.prepararVoz().then(() => processar({ texto: t })); return; } // primeira vez: libera a voz sem som
     V.destravar(); processar({ texto: t }); }
 
   /* ================= microfone ================= */
@@ -895,10 +894,8 @@
       interrompeu = false;
     }
     if (ocupado) return;
-    /* Primeiro toque no microfone depois de abrir/voltar ao app: o iPhone só libera a voz com uma fala
-       de verdade feita no toque (como o botão de mudo faz). Por isso o Jarbas responde "Pois não, senhor"
-       antes de ouvir; assim a resposta da pergunta sai com voz. */
-    if (!auto && V.ligada() && !V.provada()) { V._preparo = 0; V.calar(); V.destravar(); estado("falando"); await V.falar("Pois não, senhor.", { soIphone: true }); await J.sleep(150); if (escuta || ocupado) return; }
+    /* primeiro toque no microfone depois de abrir/voltar ao app: libera a voz do iPhone sem som antes de ouvir */
+    if (!auto && !V.provada()) { V.destravar(); await V.prepararVoz(); if (escuta || ocupado) return; }
     V.destravar(); V.calar();
     if (usarOuvidoIphone()) return ouvirPeloIphone({ auto, nova });
     if (!G.temChave()) { if (!auto) { await dizer("Para eu ouvir sua voz, preciso da minha chave do Google, senhor. Vamos configurá-la?"); mostrarInicio("chave"); } return; }

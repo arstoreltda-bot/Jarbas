@@ -54,23 +54,31 @@ async function caso(nome, fn) {
     assert.ok(sint.cancelados >= 2, "devia limpar a fila presa");
   });
 
-  await caso("toque depois de voltar ao app destrava a voz de novo", async () => {
-    const { V, sint, ctx, ouvintes } = montar();
-    V.destravar(); const c1 = sint.cancelados, f1 = sint.reais();
-    V.destravar(); assert.strictEqual(sint.reais(), f1, "sem sair do app não repete");
-    ctx.document.hidden = true; ouvintes.doc.visibilitychange();
-    ctx.document.hidden = false; ouvintes.doc.visibilitychange();
-    V.destravar();
-    assert.strictEqual(sint.reais(), f1 + 1, "devia destravar de novo após o segundo plano");
-    assert.ok(sint.cancelados > c1, "devia limpar a fila");
+  await caso("primeiro toque: prepara a voz sem som e espera terminar; depois não repete", async () => {
+    const { V, sint } = montar();
+    const p = V.prepararVoz();
+    const u = sint.ultima;
+    assert.strictEqual(u.text, "ok"); assert.ok(u.volume > 0 && u.volume <= 0.02, "quase sem volume");
+    await p;
+    assert.strictEqual(V.provada(), true);
+    const n = sint.reais(); await V.prepararVoz();
+    assert.strictEqual(sint.reais(), n, "não repete no mesmo uso");
   });
 
-  await caso("app reaberto da memória também destrava", async () => {
+  await caso("depois do segundo plano prepara de novo", async () => {
+    const { V, sint, ctx, ouvintes } = montar();
+    await V.prepararVoz(); const n = sint.reais();
+    ctx.document.hidden = true; ouvintes.doc.visibilitychange(); ctx.document.hidden = false;
+    await V.prepararVoz();
+    assert.strictEqual(sint.reais(), n + 1);
+  });
+
+  await caso("app reaberto da memória também prepara de novo", async () => {
     const { V, sint, ouvintes } = montar();
-    V.destravar(); const f1 = sint.reais();
+    await V.prepararVoz(); const n = sint.reais();
     ouvintes.win.pageshow({ persisted: true });
-    V.destravar();
-    assert.strictEqual(sint.reais(), f1 + 1);
+    await V.prepararVoz();
+    assert.strictEqual(sint.reais(), n + 1);
   });
 
   await caso("sem evento de início mas terminou: não repete", async () => {
@@ -79,21 +87,12 @@ async function caso(nome, fn) {
     assert.strictEqual(sint.falas.filter((f) => f !== "<cancel>").length, 1);
   });
 
-  await caso("mudo: não fala", async () => {
+  await caso("mudo: não fala nem prepara", async () => {
     const { V, sint } = montar();
-    V.destravar(); const f1 = sint.falas.length;
+    const f1 = sint.falas.length;
     V.ligada = () => false;
-    await V.falar("Teste");
+    await V.falar("Teste"); await V.prepararVoz();
     assert.strictEqual(sint.falas.length, f1);
-  });
-
-  await caso("preparo: fala 'sim' com volume zero e não é cortado logo em seguida", async () => {
-    const { V, sint } = montar();
-    V.destravar();
-    const u = sint.ultima;
-    assert.strictEqual(u.text, "sim"); assert.strictEqual(u.volume, 0);
-    const c = sint.cancelados; V.calar();
-    assert.strictEqual(sint.cancelados, c, "o calar não pode cortar o preparo");
   });
 
   await caso("resposta que ficou muda: fala no próximo toque, dentro do toque", async () => {
