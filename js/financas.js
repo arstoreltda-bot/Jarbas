@@ -202,7 +202,7 @@
     let previsto = null;
     if (atual && diasPassados >= 3 && livre > 0) previsto = r2(livre - (gasto / diasPassados) * diasTotal);
     const ritmo = livre > 0 && atual ? (gasto / livre) - (diasPassados / diasTotal) : 0; // >0 = gastando mais rápido que o mês
-    const aPagar = p ? p.fixas.filter((x) => !x.pago && x.valor > 0).map((x) => Object.assign({}, x, { vence: x.dia ? venceEm(mes, x.dia) : "" }))
+    const aPagar = p ? p.fixas.filter((x) => !x.pago && x.valor > 0).map((x) => Object.assign({}, x, { valor: F.restante(x), total: x.valor, abatido: F.abatido(x), vence: x.dia ? venceEm(mes, x.dia) : "" }))
       .concat(!p.cartao.pago && cartao > 0 ? [{ id: "cartao", nome: "Fatura do cartão", valor: cartao }] : [], !p.poupanca.pago && p.poupanca.valor > 0 ? [{ id: "poupanca", nome: "Guardar na poupança", valor: p.poupanca.valor }] : []) : [];
     const totalContas = r2(fixas + cartao + poupanca), faltaPagar = soma(aPagar), jaPago = r2(totalContas - faltaPagar);
     const nContas = p ? p.fixas.filter((x) => x.valor > 0).length + (cartao > 0 ? 1 : 0) + (poupanca > 0 ? 1 : 0) : 0;
@@ -240,10 +240,81 @@
       const alvo = id === "cartao" ? q.cartao : id === "poupanca" ? q.poupanca : q.fixas.find((x) => x.id === id);
       if (!alvo) return;
       alvo.pago = !!pago; if (valor != null && !isNaN(F.num(valor)) && F.num(valor) > 0) alvo.valor = F.num(valor);
+      if (!pago && alvo.abates) delete alvo.abates; // "ainda não paguei": zera as baixas parciais
     });
     if (pago) cancelarAvisoConta(mes, id); else F.agendarContas();
     return p;
   };
+
+  /* ================= baixa parcial: gasto que é de uma conta fixa =================
+     ex.: "Gasolina Carro" orçada em 278; ele gasta 139 de gasolina do carro -> abate 139 (falta 139), não vira gasto a mais.
+     cada baixa fica em x.abates [{id, v, data, desc}]; quando a soma chega no valor, a conta fica paga. */
+  F.abatido = (x) => soma((x && x.abates) || [], (a) => a.v);
+  F.restante = (x) => (!x ? 0 : x.pago ? 0 : Math.max(0, r2(x.valor - F.abatido(x))));
+  const PARADA = /^(de|da|do|das|dos|e|a|o|as|os|no|na|nos|nas|em|com|pra|pro|para|conta|despesa|fixa|gasto|um|uma)$/;
+  const palavras = (s) => sa(s).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w && !PARADA.test(w));
+  const temPal = (ws, w) => ws.some((y) => y === w || y.replace(/s$/, "") === w.replace(/s$/, ""));
+  /* a qual conta fixa um gasto pertence: { conta } quando é claro (todas as palavras do nome aparecem),
+     { duvida: [contas] } quando só parece (ex.: "gasolina" e há Gasolina Moto e Gasolina Carro) */
+  F.contaDoGasto = function (mes, desc) {
+    const p = F.plano(mes, false), ws = palavras(desc);
+    if (!p || !ws.length) return { conta: null, duvida: [] };
+    const fx = p.fixas.filter((x) => x.valor > 0 || F.abatido(x) > 0);
+    const cheias = fx.map((x) => ({ x, n: palavras(x.nome) })).filter((o) => o.n.length && o.n.every((w) => temPal(ws, w)));
+    if (cheias.length) {
+      const max = Math.max(...cheias.map((o) => o.n.length)), top = cheias.filter((o) => o.n.length === max);
+      if (top.length === 1) return { conta: top[0].x, duvida: [] };
+      return { conta: null, duvida: top.map((o) => o.x) };
+    }
+    const parecidas = fx.filter((x) => palavras(x.nome).some((w) => w.length >= 5 && temPal(ws, w)));
+    return { conta: null, duvida: parecidas };
+  };
+  /* dá baixa de v na conta: completa a conta e devolve o que passar (sobra) para virar gasto a mais.
+     forcar: ele disse que é da conta mesmo passando do valor -> a conta aumenta. */
+  F.abater = function (mes, id, v, info = {}) {
+    v = r2(F.num(v)); let res = null;
+    const p = F.alterarPlano(mes, (q) => {
+      const x = q.fixas.find((y) => y.id === id); if (!x || !(v > 0)) return;
+      const ja = F.abatido(x), falta = Math.max(0, r2(x.valor - ja));
+      let usa = v, sobra = 0;
+      if (!ja && !x.pago && v >= x.valor * 0.9 && v <= x.valor * 1.1) { x.valor = r2(v); usa = v; } // pagou a conta inteira, com valor um pouco diferente
+      else if (x.pago && !info.forcar) { usa = 0; sobra = v; }
+      else if (v > falta && !info.forcar) { usa = falta; sobra = r2(v - falta); }
+      if (usa > 0 && x.pago && F.abatido(x) < x.valor) x.abates = (x.abates || []).concat({ id: J.uid(), v: r2(x.valor - F.abatido(x)), data: info.data || J.agora().data, desc: "Pago" }); // já estava paga: guarda o pagamento
+      if (usa > 0) {
+        x.abates = (x.abates || []).concat({ id: J.uid(), v: r2(usa), data: info.data || J.agora().data, desc: String(info.desc || "").slice(0, 60) });
+        if (F.abatido(x) > x.valor) x.valor = F.abatido(x);
+        x.pago = F.abatido(x) >= x.valor - 0.005;
+      }
+      res = { id, nome: x.nome, usado: r2(usa), sobra: r2(sobra), abId: usa > 0 ? x.abates[x.abates.length - 1].id : null, pago: x.pago, total: x.valor, abatido: F.abatido(x), falta: F.restante(x) };
+    });
+    if (res && res.pago) cancelarAvisoConta(mes, id);
+    void p; return res;
+  };
+  /* desfaz uma baixa (ex.: "não, foi gasto a mais") */
+  F.desfazerAbate = function (mes, id, abId, valorAntes) {
+    let tirado = 0;
+    F.alterarPlano(mes, (q) => {
+      const x = q.fixas.find((y) => y.id === id); if (!x || !x.abates) return;
+      const a = x.abates.find((y) => y.id === abId); if (!a) return;
+      tirado = a.v; x.abates = x.abates.filter((y) => y.id !== abId); if (!x.abates.length) delete x.abates;
+      if (valorAntes != null) x.valor = valorAntes;
+      x.pago = F.abatido(x) > 0 && F.abatido(x) >= x.valor - 0.005;
+    });
+    F.agendarContas();
+    return tirado;
+  };
+  /* um gasto já lançado passa a ser baixa de uma conta fixa (sai dos gastos do dia a dia) */
+  F.moverParaConta = function (lancId, contaId, forcar) {
+    const l = F.obter(lancId); if (!l || l.tipo !== "despesa") return null;
+    const mes = l.mes || F.mesDe(l.data);
+    const r = F.abater(mes, contaId, l.valor, { data: l.data, desc: l.descricao, forcar });
+    if (!r || !(r.usado > 0)) return r;
+    if (r.sobra > 0) F.alterar(l.id, { valor: r.sobra }); else F.remover(l.id);
+    return Object.assign(r, { mes, desc: l.descricao, data: l.data });
+  };
+  /* frase: "Gasolina Carro: R$ 139 de R$ 278, faltam R$ 139" */
+  F.fraseAbate = (r) => r.pago ? `${r.nome} completa (${F.brlF(r.total)}), marcada como paga` : `${r.nome}: já foram ${F.brlF(r.abatido)} de ${F.brlF(r.total)}, faltam ${F.brlF(r.falta)}`;
 
   /* ================= cofrinhos (metas) =================
      "Poupança" é o cofrinho principal: soma o que foi guardado nos meses (poupança marcada como guardada)
@@ -558,7 +629,7 @@
     return {
       mes, categorias: F.CATEGORIAS,
       rendas: p ? p.rendas.map((x) => ({ nome: x.nome, valor: x.valor })) : [],
-      fixas: p ? p.fixas.map((x) => ({ nome: x.nome, valor: x.valor, pago: x.pago })).concat([{ nome: "Fatura do cartão", valor: p.cartao.valor, pago: p.cartao.pago }, { nome: "Poupança", valor: p.poupanca.valor, pago: p.poupanca.pago }]) : [],
+      fixas: p ? p.fixas.map((x) => Object.assign({ nome: x.nome, valor: x.valor, pago: x.pago }, F.abatido(x) > 0 ? { jaAbatido: F.abatido(x), falta: F.restante(x) } : {})).concat([{ nome: "Fatura do cartão", valor: p.cartao.valor, pago: p.cartao.pago }, { nome: "Poupança", valor: p.poupanca.valor, pago: p.poupanca.pago }]) : [],
       eventuais: F.cfg().eventuais.map((x) => x.nome),
       cofrinhos: ["Poupança"].concat(F.metas().map((m) => m.nome)),
       metas: F.metas().filter((m) => m.mensal > 0).map((m) => ({ nome: m.nome, mensal: m.mensal, meses: m.meses, guardado: F.saldoMeta(m.id) })),
@@ -570,6 +641,8 @@
   };
   F.instrucoes = () => `FINANÇAS (controle financeiro do Alison; dados em CONTEXTO.financas; o mês tem renda, contas fixas, fatura do cartão, poupança e os gastos do dia a dia):
 - "gasto_lancar": ele gastou, pagou ou comprou algo ("gastei 25 no lanche", "paguei 30 de uber ontem", "lança 12 reais de pão de queijo", "comprei uma calça de 69,90"). "gastos" = LISTA [{"valor":número em reais com ponto decimal ("25 e 50" = 25.5),"descricao":"curta, com inicial maiúscula, sem o valor","categoria":uma de CONTEXTO.financas.categorias ou "","data":"AAAA-MM-DD"}]. Vários gastos numa fala = vários itens. Sem valor → "perguntar".
+  Se o gasto for de uma conta fixa de CONTEXTO.financas.fixas (ex.: "desconta 139 da gasolina do carro", "abate 50 da despesa fixa Gasolina Carro"), continua "gasto_lancar" e ponha "conta":"nome da conta" dentro do item; o app dá baixa parcial na conta (não é gasto a mais).
+- "gasto_destino": resposta à pergunta "é da conta fixa ou gasto a mais?" sobre o último gasto, ou pedido para passar um gasto já lançado para uma conta fixa ("é da despesa fixa", "foi da gasolina carro", "é gasto a mais", "abate a gasolina de hoje da conta fixa"): "destino" = "conta" ou "extra"; "conta" = {"nome": conta de CONTEXTO.financas.fixas ou ""}; "termo" = nome do gasto se ele disser qual (senão vazio).
 - "receita_lancar": entrou dinheiro a mais ("recebi 150 de extra", "entrou 200 de venda"): "gastos" no mesmo formato (valor, descricao, data).
 - "conta_paga": ele pagou uma conta FIXA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou.
 - "conta_alterar": o VALOR de uma conta fixa, da renda, do cartão ou da poupança mudou daqui para frente ("a conta da Claro aumentou para 90", "o convênio agora é 380", "meu salário agora é 2100", "a fatura do cartão veio 650"), ou ele quer adicionar/tirar uma conta fixa. "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas ou rendas (ex.: Claro/celular → a conta de celular da lista),"valor": número,"nova": true só se ele pedir para ADICIONAR conta que não existe,"remover": true se pedir para tirar}. Vale para este mês e os próximos.
@@ -621,6 +694,24 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     }
     if (m && !m[4] && valorDe(m[2], m[3]) > 0 && /^(gastei|paguei|comprei)$/.test(m[1])) return { acao: "gasto_lancar", gastos: [{ valor: valorDe(m[2], m[3]), descricao: "", data: hoje }], semDescricao: true };
     let g;
+    /* "desconta 139 da gasolina do carro" / "dá baixa de 139 na gasolina carro": gasto que é de uma conta fixa */
+    if ((g = t.match(new RegExp("^(?:desconta|desconte|descontar|abate|abata|abater|da baixa|de baixa|dar baixa|baixa)\\s+(?:de\\s+)?" + NUM + "\\s+(?:d[aoe]s?|n[ao]s?|em|pra|para a|para o|a|o)\\s+(?:(?:conta|despesa)(?:\\s+fixa)?\\s+(?:d[aoe]\\s+)?)?(.+?)(\\s+(?:hoje|ontem|anteontem))?$"))) && valorDe(g[1], g[2]) > 0) {
+      const quando = (g[4] || "").trim();
+      return { acao: "gasto_lancar", paraConta: true, gastos: [{ valor: valorDe(g[1], g[2]), descricao: g[3], conta: g[3], data: quando === "ontem" ? J.addDias(hoje, -1) : quando === "anteontem" ? J.addDias(hoje, -2) : hoje }] };
+    }
+    /* "abate a gasolina de hoje da despesa fixa" / "passa o gasto da gasolina para a conta gasolina carro" */
+    if ((g = t.match(/^(?:abate|abata|desconta|desconte|da baixa|de baixa|baixa|passa|passe|joga|coloca)\s+(?:o |a )?(?:gasto |lancamento )?(?:d[aoe] )?(.+?)\s+(?:d[ao]s?|n[ao]s?|pra|para a|para o)\s+(?:conta|despesa)s?(?:\s+fixas?)?(?:\s+(?:d[aoe]\s+)?(.+))?$/)) && F.acharLanc(g[1]))
+      return { acao: "gasto_destino", destino: "conta", termo: g[1], conta: { nome: g[2] || "" } };
+    /* resposta à pergunta "é da conta fixa ou gasto a mais?" (logo depois de um gasto) */
+    const u0 = ultimaAcao(), recente = u0 && Date.now() - u0.t < 60 * 60 * 1000 && (u0.tipo === "lanc" || u0.tipo === "abate");
+    if (recente && /^(?:nao[, ]+)?(?:(?:e|eh|foi|era|isso e|isso foi|isso era|deixa como|lanca como|fica como|pode deixar como)\s+)?(?:um\s+)?(?:gasto\s+)?(?:a mais|extra|avulso|separado|por fora)$|^(?:nao e|nao foi|nao era|isso nao e|isso nao foi) d[ao] (?:conta|despesa)(?: fixa)?$|^gasto a mais$/.test(t))
+      return { acao: "gasto_destino", destino: "extra" };
+    if (recente && (g = t.match(/^(?:sim[, ]*)?(?:(?:e|eh|foi|era|isso e|isso foi|isso era)\s+|(?:abate|abata|desconta|desconte|da baixa|de baixa|baixa|joga|coloca|poe|bota)\s+(?:isso\s+|esse gasto\s+)?)?(?:d[ao]|n[ao]|pra|para a|para o)\s+(?:conta|despesa)(?:\s+fixa)?(?:\s+(?:d[aoe]\s+)?(.+))?$/)))
+      return { acao: "gasto_destino", destino: "conta", conta: { nome: g[1] || "" } };
+    if (recente && (g = t.match(/^(?:sim[, ]*)?(?:e|eh|foi|era|isso e|isso foi|abate|abata|desconta|desconte|da baixa|baixa)\s+(?:d[ao]|n[ao])\s+(.+)$/)) && !/\d/.test(g[1])) {
+      const cd = F.contaDoGasto(F.mesAtual(), g[1]);
+      if (cd.conta || cd.duvida.length) return { acao: "gasto_destino", destino: "conta", conta: { nome: g[1] } };
+    }
     /* "gastei 25 no lanche e 10 no café": vários gastos numa frase */
     if ((g = tl.match(/^(gastei|paguei|comprei)\s+(.+)$/)) && /\s+e\s+(?:r\$\s*)?\d/.test(g[2])) {
       const partes = g[2].split(/\s+e\s+(?=(?:r\$\s*)?\d)/), itens = [];
@@ -741,7 +832,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
   };
 
   /* ================= executar o que o cérebro decidiu ================= */
-  F.ACOES = ["gasto_corrigir", "conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
+  F.ACOES = ["gasto_destino", "gasto_corrigir", "conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
   F.trata = (a) => F.ACOES.includes(a);
   const diaTxt = (d) => { const hoje = J.agora().data; return d === hoje ? "" : d === J.addDias(hoje, -1) ? ", ontem" : `, em ${fmtD(d)}`; };
   function fraseSaldo(rs) {
@@ -787,12 +878,28 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       case "receita_lancar": {
         const brutos = (Array.isArray(r.gastos) ? r.gastos : r.gasto ? [r.gasto] : []).filter((g) => g && F.num(g.valor) > 0);
         if (!brutos.length) { await dizer((r.resposta || "").trim() || "De quanto foi, senhor?"); return io.porVoz && io.ouvirDeNovo(); }
-        const feitos = [], pagas = [], recebidos = [];
+        const feitos = [], pagas = [], recebidos = [], abates = [], duvidas = [], sobras = new Set();
         brutos.forEach((g) => {
           if (r.acao === "gasto_lancar") {
-            /* "paguei 359 do convênio": conta fixa em aberto, com valor parecido -> marca como paga */
-            const m2 = F.mesDe(g.data || J.agora().data), c = sa(g.descricao).length >= 4 ? F.acharConta(m2, g.descricao) : null;
-            if (c && c.id !== "cartao" && c.id !== "poupanca" && !c.pago && F.num(g.valor) >= c.valor * 0.5) { F.marcarPaga(m2, c.id, true, g.valor); pagas.push(Object.assign({}, c, { valor: F.num(g.valor) })); return; }
+            /* gasto de uma conta fixa ("gasolina do carro" e há a conta Gasolina Carro): dá baixa na conta, não soma duas vezes */
+            const m2 = F.mesDe(g.data || J.agora().data), nomeC = g.conta || (r.conta && r.conta.nome) || "", expl = !!(nomeC || r.paraConta);
+            let cd = F.contaDoGasto(m2, nomeC || g.descricao);
+            if (!cd.conta && !cd.duvida.length && expl) { const c0 = F.acharConta(m2, nomeC || g.descricao); if (c0 && c0.id !== "cartao" && c0.id !== "poupanca") cd = { conta: c0, duvida: [] }; }
+            if (!cd.conta && expl && cd.duvida.length === 1) cd = { conta: cd.duvida[0], duvida: [] };
+            const c = cd.conta;
+            if (c && (!c.pago || expl)) {
+              const antes = c.valor, antesAb = F.abatido(c), a = F.abater(m2, c.id, g.valor, { data: g.data, desc: g.descricao, forcar: expl && c.pago });
+              if (a && a.usado > 0) {
+                const inteira = !(antesAb > 0) && a.pago && !(a.sobra > 0) && Math.abs(a.usado - F.num(g.valor)) < 0.005; // pagou a conta inteira de uma vez
+                let sobra = null;
+                if (a.sobra > 0) { sobra = F.lancar({ tipo: "despesa", valor: a.sobra, descricao: g.descricao || c.nome, categoria: g.categoria, data: g.data }); feitos.push(sobra); sobras.add(sobra.id); }
+                if (inteira) pagas.push(Object.assign({}, c, { valor: a.usado }));
+                abates.push(Object.assign(a, { inteira, mes: m2, valorAntes: antes, desc: g.descricao, data: g.data || J.agora().data, sobraId: sobra && sobra.id }));
+                return;
+              }
+            }
+            const cands = c ? [c] : cd.duvida;
+            if (cands.length) { const l = F.lancar({ tipo: "despesa", valor: g.valor, descricao: g.descricao, categoria: g.categoria, data: g.data }); feitos.push(l); duvidas.push({ l, cands, paga: !!(c && c.pago) }); return; }
           } else {
             /* "recebi 19,90 do amor": estava a receber */
             const x = F.acharReceber(String(g.descricao || "").replace(/^(recebido |recebi )?(do|da|de) /i, ""));
@@ -802,12 +909,26 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         });
         J.vibrar(15);
         const partes = [];
-        if (feitos.length === 1) { const l = feitos[0]; partes.push(l.tipo === "receita" ? `Anotado, senhor: entrada de ${F.brl(l.valor)}, ${l.descricao}${diaTxt(l.data)}.` : (l.descricao === "Sem descrição" ? `Anotado, senhor: ${F.brl(l.valor)}${diaTxt(l.data)}.` : `Anotado, senhor: ${l.descricao}, ${F.brl(l.valor)}${diaTxt(l.data)}.`)); }
-        else if (feitos.length) partes.push(`Anotei ${feitos.length} lançamentos, senhor: ${feitos.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}. Total de ${F.brl(soma(feitos))}.`);
+        const ditos = feitos.filter((l) => !sobras.has(l.id)); // o que passou de uma conta fixa é contado junto da baixa
+        if (ditos.length === 1) { const l = ditos[0]; partes.push(l.tipo === "receita" ? `Anotado, senhor: entrada de ${F.brl(l.valor)}, ${l.descricao}${diaTxt(l.data)}.` : (l.descricao === "Sem descrição" ? `Anotado, senhor: ${F.brl(l.valor)}${diaTxt(l.data)}.` : `Anotado, senhor: ${l.descricao}, ${F.brl(l.valor)}${diaTxt(l.data)}.`)); }
+        else if (ditos.length) partes.push(`Anotei ${ditos.length} lançamentos, senhor: ${ditos.map((l) => `${l.descricao}, ${F.brl(l.valor)}`).join("; ")}. Total de ${F.brl(soma(ditos))}.`);
         if (pagas.length) partes.push(`${feitos.length ? "E marquei" : "Pronto, senhor. Marquei"} como paga${pagas.length > 1 ? "s" : ""} a conta fixa ${pagas.map((c) => `${c.nome} (${F.brl(c.valor)})`).join(" e ")}.`);
+        const parciais = abates.filter((a) => !a.inteira);
+        if (parciais.length) partes.push(`${ditos.length || pagas.length ? "E abati" : "Pronto, senhor: abati"} ${parciais.map((a) => `${F.brlF(a.usado)} da conta fixa ${a.nome} (${F.fraseAbate(a)})`).join("; ")}.${parciais.some((a) => a.sobra > 0) ? ` O que passou da conta, ${F.brlF(soma(parciais, (a) => a.sobra))}, ficou como gasto a mais.` : ""}`);
         if (recebidos.length) partes.push(`${feitos.length || pagas.length ? "E" : "Pronto, senhor:"} ${recebidos.map((o) => `${o.x.nome} pagou ${F.brl(o.l.valor)}`).join("; ")}. Já entrou no mês.`);
-        if (feitos.length) lembrarUltima({ tipo: "lanc", id: feitos[feitos.length - 1].id, semDesc: !!r.semDescricao || !String((brutos[brutos.length - 1] || {}).descricao || "").trim() });
+        const dv = duvidas[duvidas.length - 1], ab = parciais[parciais.length - 1];
+        if (dv) lembrarUltima({ tipo: "lanc", id: dv.l.id, duvida: dv.cands.map((x) => x.id), mes: dv.l.mes });
+        else if (ab) lembrarUltima({ tipo: "abate", mes: ab.mes, id: ab.id, abId: ab.abId, usado: ab.usado, valor: r2(ab.usado + ab.sobra), desc: ab.desc, data: ab.data, valorAntes: ab.valorAntes, sobraId: ab.sobraId || null });
+        else if (feitos.length) lembrarUltima({ tipo: "lanc", id: feitos[feitos.length - 1].id, semDesc: !!r.semDescricao || !String((brutos[brutos.length - 1] || {}).descricao || "").trim() });
         else if (pagas.length) lembrarUltima({ tipo: "conta_paga", id: pagas[pagas.length - 1].id, mes: F.mesDe(brutos[0].data || J.agora().data) });
+        if (dv) {
+          const falta = (x) => (F.restante(x) > 0 ? `, que ainda tem ${F.brlF(F.restante(x))} para usar` : "");
+          partes.push(dv.paga ? `A conta fixa ${dv.cands[0].nome} já está completa neste mês, então ficou como gasto a mais. Se for da conta mesmo, diga "é da despesa fixa".`
+            : `Esse gasto é da conta fixa ${dv.cands.map((x) => `${x.nome}${falta(x)}`).join(", ou da ")}, ou é um gasto a mais, senhor?`);
+          if (J.ui && J.ui.abrirFolha) setTimeout(() => abrirDuvida(dv.l.id, dv.cands.map((x) => x.id)), 400);
+          await dizer(partes.join(" ") + fraseSaldo(F.resumo(mes)));
+          return !dv.paga && io.porVoz && io.ouvirDeNovo && io.ouvirDeNovo();
+        }
         if (feitos.length === 1 && (r.semDescricao || feitos[0].descricao === "Sem descrição")) partes.push("Com o quê foi, senhor? É só dizer, por exemplo: \"foi no lanche\".");
         const ultD = feitos.filter((l) => l.tipo === "despesa").pop();
         const ex = ultD ? F.checarExcesso(ultD) : null;
@@ -932,6 +1053,13 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
           F.marcarPaga(u.mes || mes, u.id, true, v);
           return dizer(`Corrigido, senhor: a conta foi paga com ${F.brl(v)}.` + fraseSaldo(F.resumo(mes)));
         }
+        if (!l && !termo && u && u.tipo === "abate" && v > 0) {
+          F.desfazerAbate(u.mes, u.id, u.abId, u.valorAntes); if (u.sobraId && F.obter(u.sobraId)) J.store.remover(COL, u.sobraId);
+          const a = F.abater(u.mes, u.id, v, { data: u.data, desc: u.desc });
+          const sobra = a && a.sobra > 0 ? F.lancar({ tipo: "despesa", valor: a.sobra, descricao: u.desc, data: u.data }) : null;
+          if (a && a.usado > 0) lembrarUltima(Object.assign({}, u, { abId: a.abId, usado: a.usado, valor: v, sobraId: sobra && sobra.id }));
+          return dizer(`Corrigido, senhor: ${a && a.usado > 0 ? `abati ${F.brlF(a.usado)}. ${cap(F.fraseAbate(a))}` : "o valor ficou como gasto a mais"}.` + fraseSaldo(F.resumo(mes)));
+        }
         if (!l && !termo && u && (u.tipo === "divida" || u.tipo === "receber") && v > 0) {
           const k = u.tipo === "divida" ? "fin.devolver" : "fin.receber", ls = J.store.get(k, []) || [], x = ls.find((y) => y.id === u.id);
           if (x) { const antes = x.valor; x.valor = r2(v); J.store.set(k, ls); F.mudou(); return dizer(`Corrigido, senhor: ${x.nome}, de ${F.brl(antes)} para ${F.brl(v)}.`); }
@@ -947,10 +1075,45 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const oque = v > 0 && v !== antes ? `${n.descricao} passou de ${F.brl(antes)} para ${F.brl(n.valor)}` : desc ? `${antesD === "Sem descrição" ? `${F.brl(n.valor)} anotado como` : `${antesD} agora é`} ${n.descricao}` : `${n.descricao} já estava com ${F.brl(n.valor)}`;
         return dizer(`Corrigido, senhor: ${oque}.` + (al ? " " + al.texto : fraseSaldo(F.resumo(mes))));
       }
+      case "gasto_destino": {
+        const u = ultimaAcao();
+        let l = r.termo ? F.acharLanc(r.termo) : u && u.tipo === "lanc" ? F.obter(u.id) : null;
+        if (l && l.tipo !== "despesa") l = null;
+        if (r.destino === "extra") {
+          if (!r.termo && u && u.tipo === "abate") {
+            F.desfazerAbate(u.mes, u.id, u.abId, u.valorAntes);
+            const so = u.sobraId && F.obter(u.sobraId);
+            const n = so ? F.alterar(so.id, { valor: r2(so.valor + u.usado) }) : F.lancar({ tipo: "despesa", valor: u.usado, descricao: u.desc, data: u.data });
+            lembrarUltima({ tipo: "lanc", id: n.id });
+            const x = (F.plano(u.mes, false) || { fixas: [] }).fixas.find((y) => y.id === u.id);
+            return dizer(`Certo, senhor: ${n.descricao}, ${F.brl(n.valor)}, ficou como gasto a mais${x ? `, e a conta ${x.nome} voltou a ter ${F.brlF(F.restante(x))} para pagar` : ""}.` + fraseSaldo(F.resumo(mes)));
+          }
+          if (l) { lembrarUltima({ tipo: "lanc", id: l.id }); if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha(); return dizer(`Certo, senhor: ${l.descricao}, ${F.brl(l.valor)}, fica como gasto a mais.` + fraseSaldo(F.resumo(mes))); }
+          return dizer("Qual gasto, senhor?");
+        }
+        if (!l) return dizer(u && u.tipo === "abate" ? "Esse gasto já foi abatido da conta fixa, senhor." : "Qual gasto devo abater de uma conta fixa, senhor?");
+        const mesL = l.mes || F.mesDe(l.data), p = F.plano(mesL, false), nome = String((r.conta && r.conta.nome) || "").trim();
+        let cands = [];
+        if (nome) { const cd = F.contaDoGasto(mesL, nome); cands = cd.conta ? [cd.conta] : cd.duvida; if (!cands.length) { const c0 = F.acharConta(mesL, nome); if (c0 && c0.id !== "cartao" && c0.id !== "poupanca") cands = [c0]; } }
+        else {
+          cands = ((u && u.id === l.id && u.duvida) || []).map((id) => p && p.fixas.find((x) => x.id === id)).filter(Boolean);
+          if (!cands.length) { const cd = F.contaDoGasto(mesL, l.descricao); cands = cd.conta ? [cd.conta] : cd.duvida; }
+        }
+        if (!cands.length) return dizer(nome ? `Não encontrei a conta ${nome} entre as contas fixas, senhor.` : "De qual conta fixa é esse gasto, senhor?");
+        if (cands.length > 1) { lembrarUltima({ tipo: "lanc", id: l.id, duvida: cands.map((x) => x.id), mes: mesL }); await dizer(`De qual conta, senhor: ${cands.map((x) => x.nome).join(" ou ")}?`); return io.porVoz && io.ouvirDeNovo && io.ouvirDeNovo(); }
+        const c = cands[0], antes = c.valor, desc = l.descricao, data = l.data, total = l.valor;
+        const a = F.moverParaConta(l.id, c.id, !!c.pago);
+        if (!a || !(a.usado > 0)) return dizer(`A conta ${c.nome} já está completa, senhor.`);
+        lembrarUltima({ tipo: "abate", mes: mesL, id: c.id, abId: a.abId, usado: a.usado, valor: total, desc, data, valorAntes: antes, sobraId: a.sobra > 0 ? l.id : null });
+        if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha();
+        J.vibrar(15);
+        return dizer(`Pronto, senhor: abati ${F.brlF(a.usado)} da conta fixa ${a.nome}. ${cap(F.fraseAbate(a))}.${a.sobra > 0 ? ` Os ${F.brlF(a.sobra)} que passaram ficaram como gasto a mais.` : ""}` + fraseSaldo(F.resumo(mes)));
+      }
       case "gasto_apagar": {
         let ids = Array.isArray(r.ids) ? r.ids.filter((id) => F.obter(id)) : [];
         if (!ids.length && (r.ultimo || /ultim|desfaz|errado/.test(sa(r._texto || r.transcricao || "")))) {
           const so = /gasto|lancamento|lancei|anotei/.test(sa(r._texto || r.transcricao || "")), u0 = ultimaAcao(), u = so && u0 && u0.tipo !== "lanc" ? null : u0;
+          if (u && u.tipo === "abate") { F.desfazerAbate(u.mes, u.id, u.abId, u.valorAntes); if (u.sobraId && F.obter(u.sobraId)) J.store.remover(COL, u.sobraId); J.store.set("fin.ultima", null); F.mudou(); return dizer(`Desfeito, senhor: tirei a baixa de ${F.brl(u.usado)} da conta fixa.` + fraseSaldo(F.resumo(mes))); }
           if (u && u.tipo === "conta_paga") { F.marcarPaga(u.mes || mes, u.id, !!u.desfazer); J.store.set("fin.ultima", null); return dizer(u.desfazer ? "Desfeito, senhor: a conta voltou a ficar como paga." : "Desfeito, senhor: a conta voltou para as contas a pagar." + fraseSaldo(F.resumo(mes))); }
           if (u && u.tipo === "conta_alterar" && u.antes != null) { F.definirItem(u.mes || mes, { qual: u.qual, id: u.id, nomeAnt: u.nome, nome: u.nome, valor: u.antes }, true); J.store.set("fin.ultima", null); return dizer(`Desfeito, senhor: ${u.nome} voltou para ${F.brl(u.antes)}.` + fraseSaldo(F.resumo(mes))); }
           if (u && (u.tipo === "divida" || u.tipo === "receber")) { const k = u.tipo === "divida" ? "fin.devolver" : "fin.receber", ls = J.store.get(k, []) || [], x = ls.find((y) => y.id === u.id); if (x) { J.store.set(k, ls.filter((y) => y.id !== u.id)); J.store.set("fin.ultima", null); F.mudou(); return dizer(`Desfeito, senhor: tirei ${x.nome}, ${F.brl(x.valor)}.`); } }
@@ -1278,7 +1441,9 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!(v > 0)) { valor.focus(); J.ui.toast("Digite o valor, senhor"); return; }
       const outroMes = mesSel === F.mesAtual() ? {} : { data: F.periodo(mesSel).de, mes: mesSel };
       const l = F.lancar(Object.assign({ valor: v, descricao: desc.value }, outroMes));
-      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`); alertaDaTela(l);
+      J.vibrar(12); J.ui.toast(`Lançado: ${l.descricao} · ${F.brl(l.valor)}`);
+      const cd = F.contaDoGasto(l.mes, l.descricao), cands = cd.conta ? [cd.conta] : cd.duvida;
+      if (cands.length) setTimeout(() => abrirDuvida(l.id, cands.map((x) => x.id)), 300); else alertaDaTela(l);
     } }, valor, desc, el("button", { class: "mais", type: "submit", "aria-label": "Lançar gasto", html: ICO.mais }));
   }
   /* para onde vai a renda: a conta da planilha em uma barra */
@@ -1346,13 +1511,37 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const vence = x.vence || (x.dia && mesSel ? venceEm(mesSel, x.dia) : "");
     let sub = pago ? (x.id === "poupanca" ? "Guardado" : "Pago") : x.id === "poupanca" ? "Falta guardar" : "A pagar";
     let cls = "";
-    if (!pago && vence) { const d = dias(hoje, vence) - 1; sub = d < 0 ? `Venceu ${fmtD(vence)}` : d === 0 ? "Vence hoje" : d === 1 ? "Vence amanhã" : `Vence ${fmtD(vence)}`; if (d <= 1) cls = " urgente"; }
+    const ab = F.abatido(x.abates ? x : (rsPlanoFixa(x) || x));
+    if (!pago && ab > 0) sub = `Já foram ${F.brl(ab)} de ${F.brl(x.total || x.valor)} · faltam ${F.brl(r2((x.total || x.valor) - ab))}`;
+    else if (!pago && vence) { const d = dias(hoje, vence) - 1; sub = d < 0 ? `Venceu ${fmtD(vence)}` : d === 0 ? "Vence hoje" : d === 1 ? "Vence amanhã" : `Vence ${fmtD(vence)}`; if (d <= 1) cls = " urgente"; }
     else if (pago && vence) sub += ` · vence ${fmtD(vence)}`;
+    if (!pago && ab > 0 && vence) sub += ` · vence ${fmtD(vence)}`;
     return el("div", { class: "linha fn-conta" + (pago ? " pago" : "") + cls },
       el("button", { class: "tf-check", type: "button", "aria-label": pago ? "Marcar como não paga" : "Marcar como paga", html: ICO.ok, onclick: () => { F.marcarPaga(mesSel, x.id, !pago); J.vibrar(12); } }),
       el("button", { class: "rot fn-rot-btn", type: "button", onclick: () => (x.id === "cartao" || x.id === "poupanca" ? abrirValorEspecial(x.id) : abrirItem("fixas", x)) }, x.nome, el("small", { text: sub })),
       valorTxt(x.valor));
   }
+  function rsPlanoFixa(x) { const p = mesSel && F.plano(mesSel, false); return p && x.id ? p.fixas.find((y) => y.id === x.id) : null; }
+  /* "esse gasto é da conta fixa X ou um gasto a mais?" */
+  function abrirDuvida(lancId, ids) {
+    const l = F.obter(lancId); if (!l) return;
+    const mes = l.mes || F.mesDe(l.data), p = F.plano(mes, false); if (!p) return;
+    const contas = (ids || []).map((id) => p.fixas.find((x) => x.id === id)).filter(Boolean); if (!contas.length) return;
+    const corpo = el("div", { class: "form" });
+    const opc = (ico, txt, sub, fn) => el("button", { class: "linha fn-linha", type: "button", onclick: fn }, el("span", { class: "fn-ico", text: ico }), el("div", { class: "rot" }, txt, el("small", { text: sub })));
+    const livre = () => F.resumo(mes).saldo;
+    corpo.append(
+      el("p", { class: "fx-exc-txt", text: `${l.descricao}, ${F.brl(l.valor)}` }),
+      el("p", { class: "fn-dica", text: "Esse gasto é de uma conta fixa ou é um gasto a mais?" }),
+      el("div", { class: "grupo" },
+        ...contas.map((c) => opc("📌", `Da conta fixa ${c.nome}`, F.restante(c) > 0 && !(F.abatido(c) > 0) ? `Abate da conta de ${F.brl(c.valor)}` : F.restante(c) > 0 ? `Abate da conta: já foram ${F.brl(F.abatido(c))} de ${F.brl(c.valor)}, faltam ${F.brl(F.restante(c))}` : `Já está completa (${F.brl(c.valor)}); a conta aumenta`, () => {
+          const a = F.moverParaConta(l.id, c.id, !!c.pago); J.ui.fecharFolha(); J.vibrar(12);
+          if (a && a.usado > 0) J.ui.toast(`Abatido de ${c.nome}. Livre no mês: ${F.brl(livre())}`);
+        })),
+        opc("➕", "Gasto a mais", `Fica nos gastos do dia a dia. Livre no mês agora: ${F.brl(livre())}`, () => J.ui.fecharFolha())));
+    J.ui.abrirFolha("De onde é esse gasto?", corpo);
+  }
+  F._abrirDuvida = abrirDuvida;
   function linhaDevolver(x) {
     return el("div", { class: "linha fn-conta" },
       el("button", { class: "tf-check", type: "button", "aria-label": "Marcar como devolvido", html: ICO.ok, onclick: () => { F.devolverOk(x.id); J.vibrar(12); J.ui.toast(`Devolvido a ${x.nome}`); } }),
@@ -1551,6 +1740,19 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const botoes = el("div", { class: "botoes" });
     if (editando) botoes.append(botaoApagar(() => { F.remover(l.id); J.ui.fecharFolha(); J.ui.toast("Apagado"); }));
     botoes.append(el("button", { class: "btn primario", type: "submit", text: editando ? "Salvar" : "Lançar" }));
+    /* gasto que é de uma conta fixa (ex.: gasolina da conta Gasolina Carro): sai dos gastos e abate da conta */
+    const pl = editando && l.tipo === "despesa" ? F.plano(l.mes || F.mesDe(l.data), false) : null;
+    if (pl && pl.fixas.some((x) => x.valor > 0)) {
+      const sug = F.contaDoGasto(l.mes || F.mesDe(l.data), l.descricao);
+      const qual = el("select", {}, ...pl.fixas.filter((x) => x.valor > 0).map((x) => el("option", { value: x.id, text: `${x.nome} · ${x.pago ? "completa" : `faltam ${F.brl(F.restante(x))}`}` })));
+      const pre = sug.conta || sug.duvida[0]; if (pre) qual.value = pre.id;
+      f.append(el("div", { class: "fx-abater" }, campo("É de uma conta fixa? Abater da conta", qual),
+        el("button", { class: "btn", type: "button", text: "Abater desta conta fixa", onclick: () => {
+          const c = pl.fixas.find((x) => x.id === qual.value); if (!c) return;
+          const a = F.moverParaConta(l.id, c.id, !!c.pago); J.ui.fecharFolha(); J.vibrar(12);
+          J.ui.toast(a && a.usado > 0 ? `Abatido de ${c.nome}: ${F.fraseAbate(a)}` : `${c.nome} já está completa`);
+        } })));
+    }
     f.append(botoes);
     f.onsubmit = (e) => {
       e.preventDefault(); const v = F.num(valor.value);
@@ -1558,7 +1760,9 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const novo = { tipo: tipo.value, valor: v, descricao: desc.value, categoria: tipo.value === "receita" ? "" : cat.value, data: data.value };
       if (!editando && mesSel && mesSel !== F.mesDe(data.value) && data.value >= per.de && data.value <= per.ate) novo.mes = mesSel;
       const feito = editando ? F.alterar(l.id, novo) : F.lancar(novo);
-      if (!editando && novo.tipo === "despesa") setTimeout(() => alertaDaTela(feito), 300);
+      const cdT = !editando && novo.tipo === "despesa" ? F.contaDoGasto(feito.mes, feito.descricao) : null, candT = cdT ? (cdT.conta ? [cdT.conta] : cdT.duvida) : [];
+      if (candT.length) setTimeout(() => abrirDuvida(feito.id, candT.map((x) => x.id)), 350);
+      else if (!editando && novo.tipo === "despesa") setTimeout(() => alertaDaTela(feito), 300);
       J.ui.fecharFolha(); J.ui.toast(editando ? "Alterado" : "Lançado");
     };
     J.ui.abrirFolha(editando ? "Lançamento" : "Novo lançamento", f);

@@ -505,3 +505,4 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .fx-sim-rend{display:flex;flex-direction:column;margin-top:6px;font-size:14px;color:var(--suave)}
 .fx-sim-rend .pos,.fx-cofre-meta.pos{color:var(--ok)}
 .fx-sim .campo[hidden]{display:none}
+.fx-abater{display:grid;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid var(--linha,rgba(0,0,0,.08))}
