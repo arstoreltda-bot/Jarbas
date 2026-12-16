@@ -1,5 +1,5 @@
 /* Jarbas · service worker: abre o app mesmo sem internet e atualiza sozinho */
-const VERSAO = "jarbas-v55";
+const VERSAO = "jarbas-v56";
 const ARQUIVOS = ["./", "index.html", "styles.css?v=55", "manifest.webmanifest",
   "js/util.js?v=55", "js/gemini.js?v=55", "js/voz.js?v=55", "js/agenda.js?v=55", "js/tarefas.js?v=55", "js/contatos.js?v=55", "js/lembretes.js?v=55", "js/clima.js?v=55", "js/avisos.js?v=55", "js/financas.js?v=55", "js/cerebro.js?v=55", "js/app.js?v=55",
   "icons/icon-192.png", "icons/apple-touch-icon.png"];
