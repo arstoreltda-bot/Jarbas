@@ -86,6 +86,22 @@
   /* tira só um dia da série ("nessa terça não vai ter aula") */
   A.pular = (id, data) => { const c = A.obter(id); if (!c) return null; const d = J.store.atualizar(COL, id, { excecoes: [...new Set((c.excecoes || []).concat([data]))].sort() }); A.mudou(); return d; };
 
+  /* ---------- espelho no Calendário do iPhone (para o widget da tela inicial) ----------
+     Uma linha por compromisso: "início|fim|título" (datas dd/mm/aaaa HH:MM, como o iPhone em português entende).
+     O Atalho "Jarbas Calendário" apaga o calendário Jarbas e recria tudo a partir destas linhas. */
+  A.textoCalendario = function (de, dias) {
+    const ate = J.addDias(de, dias || 60);
+    const br = (d, h) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)} ${h}`;
+    const limpo = (t) => String(t || "").replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+    return ordenar(A.expandir(de, ate).filter(A.valido)).slice(0, 150).map((c) => {
+      const ini = c.diaInteiro ? "00:00" : c.inicio, fim = c.diaInteiro ? "23:59" : c.fim || J.addMin(c.inicio, 60);
+      const dFim = !c.diaInteiro && fim <= ini ? J.addDias(c.data, 1) : c.data; // passa da meia-noite
+      return `${br(c.data, ini)}|${br(dFim, fim)}|${limpo(c.titulo + (c.local ? " · " + c.local : ""))}`;
+    }).join("\n");
+  };
+  /* "carimbo" dos dados: muda quando algum compromisso muda (para saber se o Calendário está atrasado) */
+  A.carimbo = function () { const t = JSON.stringify(J.store.lista(COL)); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return String(h); };
+
   A.conflitos = function (c, ignorarId) {
     if (c.diaInteiro) return [];
     const a1 = J.minutos(c.inicio), a2 = J.minutos(c.fim || J.addMin(c.inicio, 60));
@@ -180,12 +196,13 @@
     });
 
     const proximos = A.expandir(hoje, J.addDias(hoje, 30)).length;
-    raiz.replaceChildren(
+    raiz.replaceChildren(...[
       cal,
       el("div", { class: "dia-tit" }, el("h2", { text: J.rotuloDiaLongo(diaSel) }), el("button", { class: "mais", type: "button", "aria-label": "Novo compromisso", onclick: () => A.abrirForm({ data: diaSel }), html: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>' })),
       lista,
-      proximos ? el("p", { class: "nota", text: `${proximos} compromisso${proximos > 1 ? "s" : ""} nos próximos 30 dias.` }) : null
-    );
+      proximos ? el("p", { class: "nota", text: `${proximos} compromisso${proximos > 1 ? "s" : ""} nos próximos 30 dias.` }) : null,
+      J.ui && J.ui.botaoCalendario ? J.ui.botaoCalendario() : null
+    ].filter(Boolean));
   };
 
   /* ---------- formulário (novo / editar) ---------- */

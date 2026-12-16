@@ -2,7 +2,7 @@
 "use strict";
 (function (J) {
   const $ = J.$, el = J.el, V = J.voz, G = J.gemini, A = J.agenda, T = J.tarefas;
-  const VERSAO = "1.19.1";
+  const VERSAO = "1.20.0";
   const chat = $("chat"), entrada = $("entrada"), btnAcao = $("btn-acao");
   const ehIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalado = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
@@ -182,8 +182,8 @@
     if (p.tipo === "apagarLista") { const l = T.lista_(p.id); T.removerLista(p.id); encerrarCartao(p, "Apagada ✓", true); return dizer(`Pronto, senhor. Apaguei a lista ${l ? l.nome : ""}.`); }
     if (p.tipo === "apagarContato") { J.contatos.remover(p.id); encerrarCartao(p, "Apagado ✓", true); return dizer("Contato apagado, senhor."); }
     if (p.tipo === "apagarTarefas") { p.ids.forEach((i) => T.remover(i)); encerrarCartao(p, p.ids.length === 1 ? "Apagada ✓" : `${p.ids.length} apagadas ✓`, true); J.vibrar(15); return dizer(p.ids.length === 1 ? "Apagada, senhor." : `Pronto, senhor. Apaguei as ${p.ids.length} tarefas.`); }
-    if (p.tipo === "cancelar" && p.alvos) { p.alvos.forEach((x) => (x.so ? A.pular(x.id, x.data) : A.remover(x.id))); encerrarCartao(p, p.ids.length === 1 ? "Desmarcado ✓" : `${p.ids.length} desmarcados ✓`, true); J.vibrar(15); return dizer(p.ids.length === 1 ? (p.alvos[0].so ? "Desmarcado só nesse dia, senhor. Os outros continuam." : "Desmarcado, senhor.") : `Pronto, senhor. Desmarquei os ${p.ids.length} compromissos.`); }
-    if (p.tipo === "cancelar") { A.remover(p.id); encerrarCartao(p, "Desmarcado ✓", true); return dizer("Desmarcado, senhor."); }
+    if (p.tipo === "cancelar" && p.alvos) { p.alvos.forEach((x) => (x.so ? A.pular(x.id, x.data) : A.remover(x.id))); encerrarCartao(p, p.ids.length === 1 ? "Desmarcado ✓" : `${p.ids.length} desmarcados ✓`, true); J.vibrar(15); return dizer(p.ids.length === 1 ? (p.alvos[0].so ? "Desmarcado só nesse dia, senhor. Os outros continuam." : "Desmarcado, senhor.") : `Pronto, senhor. Desmarquei os ${p.ids.length} compromissos.`).then(oferecerCalendario); }
+    if (p.tipo === "cancelar") { A.remover(p.id); encerrarCartao(p, "Desmarcado ✓", true); return dizer("Desmarcado, senhor.").then(oferecerCalendario); }
     if (p.tipo === "lembrete") { pendente = p; return dizer("Antes, senhor: quanto tempo antes devo lembrá-lo?"); }
     p.final = p.id ? A.alterar(p.id, p.c) : A.salvar(p.c);
     if (!p.final) { encerrarCartao(p, "Esse compromisso não existe mais.", false); return dizer("Esse compromisso não está mais na agenda, senhor."); }
@@ -192,6 +192,7 @@
     J.vibrar(15);
     const fala = dizer(p.id ? "Alterado, senhor." : variar(ANOTADO, "anotado"));
     if (p.final.alarme) fala.then(() => oferecerAlarme(p.final, true));
+    fala.then(oferecerCalendario);
     if (!J.avisos.ativo() && !J.store.get("dica.ntfy")) { J.store.set("dica.ntfy", true); bolha("jarbas", "Dica: para o lembrete tocar mesmo com o Jarbas fechado e a tela bloqueada, ative em Ajustes › Lembretes.", "tecnico"); }
     return fala;
   }
@@ -828,6 +829,10 @@
       if (ent.texto && pendente && pendente.tipo === "categorias") r = J.cerebro.categoria(ent.texto, pendente);
       if (ent.texto) r = tirarLembreteLocal(ent.texto); // "cancela esse lembrete": tira só o lembrete, sem apagar a tarefa
       if (!r && ent.texto && pendente && pendente.tipo !== "categorias") { const l = J.cerebro.local(ent.texto, pendente); if (["confirmar", "recusar", "lembrete"].includes(l.acao)) r = l; }
+      if (!r && ent.texto && /\b(atualiz\w*|envi\w*|mand\w*|sincroniz\w*|manda)\b.*\b(calend[aá]rio|widget)\b/i.test(ent.texto) && !/\b(marc|agend|anot)\w*\b/i.test(ent.texto)) {
+        r = { acao: "conversa", resposta: calPronto() ? "Abrindo o Atalhos para atualizar o Calendário, senhor." : "Antes, senhor, um passo a passo de uma vez só." };
+        setTimeout(J.ui.enviarCalendario, 1800);
+      }
       if (!r && ent.texto) r = J.cerebro.rapido(ent.texto); // resolve sem a IA quando dá
       if (!r && ent.texto && /^\s*(jarbas[,\s]*)?(a\s+)?paz\s+(de\s+deus|do\s+senhor)[\s,]*(jarbas)?[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(["Amém, senhor.", "Amém, senhor. Em que posso ajudá-lo?", "Amém, senhor. Às suas ordens."], "amem") };
       if (!r && ent.texto && /^\s*(oi|olá|ola|ei|ô)?[,\s]*jarbas[\s!?.,]*$/i.test(ent.texto)) r = { acao: "conversa", resposta: variar(PRONTO, "pronto") };
@@ -1075,6 +1080,48 @@
       el("button", { class: "ligacao", type: "button", text: "Agora não", onclick: fechar })));
   }
 
+  /* ================= Calendário do iPhone (widget da tela inicial), via Atalho ================= */
+  const ATALHO_CAL = "Jarbas Calendário";
+  const calPronto = () => !!J.store.get("calendario.ok");
+  const calAtrasado = () => calPronto() && J.store.get("calendario.carimbo") !== A.carimbo();
+  function enviarCalendario() {
+    J.store.set("calendario.carimbo", A.carimbo()); J.store.set("calendario.em", Date.now());
+    if (telaAtual === "agenda") A.render();
+    location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(ATALHO_CAL)}&input=text&text=${encodeURIComponent(A.textoCalendario(J.agora().data, 60))}`;
+  }
+  J.ui.enviarCalendario = () => (calPronto() ? enviarCalendario() : mostrarAtalhoCal());
+  J.ui.botaoCalendario = () => el("button", { class: "btn" + (calAtrasado() ? " primario" : ""), type: "button", style: "margin-top:12px;width:100%",
+    text: !calPronto() ? "📅 Ver no widget do Calendário do iPhone" : calAtrasado() ? "📅 Atualizar o Calendário do iPhone" : "📅 Calendário do iPhone em dia (enviar de novo)",
+    onclick: J.ui.enviarCalendario });
+  /* depois de marcar, mudar ou desmarcar: um botão para levar ao Calendário (só se já estiver configurado) */
+  function oferecerCalendario() {
+    if (!calAtrasado()) return;
+    const b = el("button", { class: "btn", type: "button", text: "📅 Atualizar o widget do Calendário", onclick: () => { b.textContent = "Abrindo o Atalhos…"; enviarCalendario(); } });
+    chat.append(el("div", { class: "msg jarbas" }, el("div", { class: "acoes" }, b))); rolar();
+  }
+  function mostrarAtalhoCal() {
+    const raiz = $("inicio"); raiz.hidden = false;
+    const fechar = () => { raiz.hidden = true; raiz.replaceChildren(); if (telaAtual === "ajustes") renderAjustes(); if (telaAtual === "agenda") A.render(); };
+    const pronto = el("button", { class: "btn primario", type: "button", text: "Já fiz. Enviar meus compromissos", onclick: () => { J.store.set("calendario.ok", true); fechar(); enviarCalendario(); } });
+    raiz.replaceChildren(el("div", { class: "inicio-in" },
+      el("div", { class: "orbe" }, el("i")),
+      el("h2", { text: "Compromissos no widget" }),
+      el("p", { class: "lead", text: "Uma vez só. Eu copio os compromissos do Jarbas para um calendário chamado Jarbas no app Calendário. Aí o widget do Calendário na tela inicial mostra os próximos, igual aos outros eventos. Tudo grátis e fica só no seu iPhone." }),
+      el("ol", { class: "passos" },
+        el("li", { html: `<span>No app <b>Calendário</b>, toque em <b>Calendários</b> (embaixo), depois <b>Adicionar Calendário</b> e dê o nome <b>Jarbas</b>. Use só para o Jarbas: ele é apagado e refeito a cada envio.</span>` }),
+        el("li", { html: `<span>No app <b>Atalhos</b>, toque no <b>+</b> e dê o nome <b>${ATALHO_CAL}</b> (exatamente assim, com acento).</span>` }),
+        el("li", { html: `<span>Adicione <b>Encontrar Eventos do Calendário</b>. Toque em <b>Adicionar Filtro</b> e deixe <b>Calendário é Jarbas</b>.</span>` }),
+        el("li", { html: `<span>Adicione <b>Se</b> (deixe <b>Eventos do Calendário tem qualquer valor</b>). Dentro do Se, antes do <b>Senão</b>, adicione <b>Remover Eventos</b> e, se ela não mostrar sozinha, escolha <b>Eventos do Calendário</b>.</span>` }),
+        el("li", { html: `<span>Depois do <b>Fim do Se</b>, adicione <b>Dividir Texto</b>: em <b>Texto</b> escolha <b>Entrada do Atalho</b> e deixe <b>Novas Linhas</b>.</span>` }),
+        el("li", { html: `<span>Adicione <b>Repetir com Cada</b> (com <b>Texto Dividido</b>). Dentro dele, adicione outro <b>Dividir Texto</b> com <b>Item de Repetição</b>, em <b>Personalizado</b> digite <b>|</b> (barra em pé).</span>` }),
+        el("li", { html: `<span>Ainda dentro, adicione 3 vezes <b>Obter Item da Lista</b> (todas com <b>Texto Dividido</b> de cima): a 1ª <b>Primeiro Item</b>, a 2ª <b>Item no Índice</b> 2, a 3ª <b>Último Item</b>.</span>` }),
+        el("li", { html: `<span>Adicione <b>Adicionar Novo Evento</b>: <b>Título</b> = 3º Item da Lista, <b>Calendário</b> = Jarbas, data de <b>início</b> = 1º, data de <b>fim</b> = 2º, <b>Alerta</b> = Nenhum (os avisos já vêm do Jarbas). Para escolher, toque no campo e depois na bolinha da ação certa.</span>` }),
+        el("li", { html: `<span>Toque em <b>OK</b> e volte aqui. Se não tiver o widget, segure a tela inicial, toque em <b>Editar › Adicionar Widget › Calendário</b>.</span>` })),
+      pronto,
+      el("p", { class: "fraco", text: "Na primeira vez o iPhone pergunta se o Atalhos pode usar o Calendário e se pode apagar eventos: toque em Permitir (para não perguntar sempre: Ajustes › Apps › Atalhos › Avançado › Permitir Apagar sem Confirmar). Depois do envio, toque em ◀ Jarbas no canto de cima para voltar." }),
+      el("button", { class: "ligacao", type: "button", text: "Agora não", onclick: fechar })));
+  }
+
   /* ================= lembretes ================= */
   let avisoAtual = null;
   function avisar(c, quando) {
@@ -1154,6 +1201,8 @@
       linhaDiag,
       linha("Repetir o aviso", "Toca de novo a cada minuto. O ntfy grátis só toca uns 10 avisos por hora; se passar disso, corto as repetições primeiro", selecao([["0", "Não repetir"], ["1", "1 vez"], ["2", "2 vezes"], ["3", "3 vezes"], ["5", "5 vezes"]], String(AV.repeticoes()), (v) => { J.store.set("ntfy.repetir", Number(v)); AV.sincronizarTudo(); }, "Repetir o aviso")),
       linha("Alarme do Relógio", J.store.get("atalho.ok") ? "Pronto: peça \"com alarme\" e eu crio no Relógio" : "Para tocar como despertador (uma vez só)", el("button", { class: "btn", type: "button", text: J.store.get("atalho.ok") ? "Testar" : "Configurar", onclick: () => J.store.get("atalho.ok") ? abrirAtalho(hhmm(Date.now() + 120000), "Teste do Jarbas") : mostrarAtalho() })),
+      linha("Widget do Calendário", calPronto() ? (calAtrasado() ? "Há mudanças para enviar ao calendário Jarbas" : "Em dia: os compromissos aparecem no widget do Calendário") : "Ver os próximos compromissos na tela inicial (uma vez só)", el("button", { class: "btn", type: "button", text: calPronto() ? "Enviar" : "Configurar", onclick: J.ui.enviarCalendario })),
+      calPronto() ? linha("Passo a passo do widget", null, el("button", { class: "btn", type: "button", text: "Ver", onclick: mostrarAtalhoCal })) : null,
       linha("Passo a passo", "Instalar o ntfy e ligar ao Jarbas (uma vez só)", el("button", { class: "btn", type: "button", text: "Ver", onclick: mostrarNtfy })),
       linha("Testar agora", null, el("button", { class: "btn", type: "button", text: "Enviar", onclick: testar(0) })),
       linha("Testar com a tela bloqueada", "Chega em 30 segundos", el("button", { class: "btn", type: "button", text: "Agendar", onclick: testar(30) })), msgAv);
