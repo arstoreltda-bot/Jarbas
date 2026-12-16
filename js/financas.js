@@ -1518,8 +1518,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if (!pago && ab > 0 && vence) sub += ` · vence ${fmtD(vence)}`;
     return el("div", { class: "linha fn-conta" + (pago ? " pago" : "") + cls },
       el("button", { class: "tf-check", type: "button", "aria-label": pago ? "Marcar como não paga" : "Marcar como paga", html: ICO.ok, onclick: () => { F.marcarPaga(mesSel, x.id, !pago); J.vibrar(12); } }),
-      el("button", { class: "rot fn-rot-btn", type: "button", onclick: () => (x.id === "cartao" || x.id === "poupanca" ? abrirValorEspecial(x.id) : abrirItem("fixas", x)) }, x.nome, el("small", { text: sub })),
-      valorTxt(x.valor));
+      el("button", { class: "rot fn-rot-btn", type: "button", onclick: () => (x.id === "cartao" || x.id === "poupanca" ? abrirValorEspecial(x.id) : abrirItem("fixas", x.total != null ? Object.assign({}, x, { valor: x.total }) : x)) }, x.nome, el("small", { text: sub })),
+      valorTxt(!pago && ab > 0 ? r2((x.total || x.valor) - ab) : x.valor)); // com baixa parcial, mostra o que falta
   }
   function rsPlanoFixa(x) { const p = mesSel && F.plano(mesSel, false); return p && x.id ? p.fixas.find((y) => y.id === x.id) : null; }
   /* "esse gasto é da conta fixa X ou um gasto a mais?" */
