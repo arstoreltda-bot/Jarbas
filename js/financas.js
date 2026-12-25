@@ -689,7 +689,7 @@
 - "conta_restante": ele diz quanto ainda resta ou quanto já usou de uma conta fixa ("o ônibus tem 66 restantes", "faltam 66 do ônibus", "já usei 16 do ônibus"): "conta" = {"nome": conta de CONTEXTO.financas.fixas, "restante": número ou null, "usado": número ou null}. A conta NÃO fica paga.
 - "gasto_destino": resposta à pergunta "é da conta fixa ou gasto a mais?" sobre o último gasto, ou pedido para passar um gasto já lançado para uma conta fixa ("é da despesa fixa", "foi da gasolina carro", "é gasto a mais", "abate a gasolina de hoje da conta fixa"): "destino" = "conta" ou "extra"; "conta" = {"nome": conta de CONTEXTO.financas.fixas ou ""}; "termo" = nome do gasto se ele disser qual (senão vazio).
 - "receita_lancar": entrou dinheiro a mais ("recebi 150 de extra", "entrou 200 de venda"): "gastos" no mesmo formato (valor, descricao, data).
-- "conta_paga": ele pagou uma conta FIXA INTEIRA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou. Se ele pagou/gastou só UMA PARTE do valor separado para a conta ("paguei 16 do ônibus" e o ônibus tem 82), use "gasto_lancar" com "conta" no item: o app abate do que foi separado.
+- "conta_paga": ele pagou uma conta FIXA INTEIRA (se ele disser um valor gasto menor que o separado, ex.: "tenho 82 para o ônibus e gastei 16", NÃO é conta_paga: é "gasto_lancar" com valor 16 e "conta":"Ônibus") que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou. Se ele pagou/gastou só UMA PARTE do valor separado para a conta ("paguei 16 do ônibus" e o ônibus tem 82), use "gasto_lancar" com "conta" no item: o app abate do que foi separado.
 - "conta_alterar": o VALOR de uma conta fixa, da renda, do cartão ou da poupança mudou daqui para frente ("a conta da Claro aumentou para 90", "o convênio agora é 380", "meu salário agora é 2100", "a fatura do cartão veio 650"), ou ele quer adicionar/tirar uma conta fixa. "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas ou rendas (ex.: Claro/celular → a conta de celular da lista),"valor": número,"nova": true só se ele pedir para ADICIONAR conta que não existe,"remover": true se pedir para tirar}. Vale para este mês e os próximos.
 - "meta_guardar": ele guardou dinheiro num cofrinho/objetivo ("guardei 170 pro casamento do Victor", "coloquei 50 na reserva da viagem"): "gastos" = [{"valor":número,"descricao":"nome do cofrinho (de CONTEXTO.financas.cofrinhos se existir)"}]. "desfazer": true se ele TIROU dinheiro do cofrinho.
 - "divida_add": ele pegou dinheiro emprestado ("peguei 92 emprestado com o João", "o João me emprestou 50"): "gastos" = [{"valor":número ou null,"descricao":"com quem"}].
@@ -883,6 +883,12 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     return null;
   };
 
+  /* quanto ele disse que gastou/pagou numa frase longa: o número logo depois de gastei/usei/paguei/desconta/abate */
+  F.valorGasto = function (texto) {
+    const t = sa(texto).toLowerCase();
+    const m = t.match(new RegExp("\\b(?:gastei|usei|paguei|coloquei|botei|abasteci|desconta|desconte|descontar|abate|abater|abata|baixa|tirar|tira|tire|foi de|foram)\\s+(?:so\\s+|apenas\\s+|uns\\s+|mais\\s+)?(?:de\\s+)?" + NUM));
+    return m ? valorDe(m[1], m[2]) : 0;
+  };
   /* ================= executar o que o cérebro decidiu ================= */
   F.ACOES = ["conta_restante", "gasto_destino", "gasto_corrigir", "conta_alterar", "gasto_lancar", "receita_lancar", "conta_paga", "financas_ver", "gasto_apagar", "financas_abrir", "meta_guardar", "receber_add", "receber_ok", "divida_add", "divida_ok", "gasto_cartao", "meta_criar"];
   F.trata = (a) => F.ACOES.includes(a);
@@ -931,6 +937,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const brutos = (Array.isArray(r.gastos) ? r.gastos : r.gasto ? [r.gasto] : []).filter((g) => g && F.num(g.valor) > 0);
         if (!brutos.length) { await dizer((r.resposta || "").trim() || "De quanto foi, senhor?"); return io.porVoz && io.ouvirDeNovo(); }
         const feitos = [], pagas = [], recebidos = [], abates = [], duvidas = [], sobras = new Set();
+        /* frase longa com dois números ("tenho 82 separado e gastei 16"): vale o número do gasto */
+        if (brutos.length === 1 && r.acao === "gasto_lancar") { const dito = F.valorGasto(String(r._texto || r.transcricao || "")); if (dito > 0 && dito !== F.num(brutos[0].valor)) brutos[0].valor = dito; }
         brutos.forEach((g) => {
           if (r.acao === "gasto_lancar") {
             /* gasto de uma conta fixa ("gasolina do carro" e há a conta Gasolina Carro): dá baixa na conta, não soma duas vezes */
@@ -995,7 +1003,9 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         if (!c) { await dizer(`Não encontrei a conta ${nome || "que o senhor disse"} entre as contas fixas deste mês, senhor. Quer que eu lance como gasto?`); return; }
         /* "paguei 16 do ônibus" com 82 separados: é parte da conta -> baixa parcial (vale para todas as contas fixas) */
         let vp = r.conta && F.num(r.conta.valor);
-        if (!(vp > 0) && !r.desfazer) { const m = sa(String(r._texto || r.transcricao || "")).match(/(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/); if (m) vp = F.num(m[1]); }
+        /* o que ele disse vale mais que o número da IA: "tenho 82 separado para o ônibus e gastei 16" -> 16 */
+        const dito = F.valorGasto(String(r._texto || r.transcricao || ""));
+        if (!r.desfazer && dito > 0) vp = dito;
         const fx = c.id !== "cartao" && c.id !== "poupanca" ? c : null;
         if (!r.desfazer && fx && vp > 0 && !fx.pago && (F.abatido(fx) > 0 || vp < fx.valor * 0.9)) {
           if (r.conta) r.conta.valor = vp;
@@ -1369,7 +1379,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (typeof l !== "string") return;
       const real = typeof sit === "number" && sit > 0 ? r2(sit) : 0;
       const valor = real || (typeof v === "number" ? r2(v) : 0);
-      if (valor > 0) out.fixas.push({ nome: l.trim(), valor, pago: (typeof sit === "string" && sa(sit) === "ok") || real > 0 });
+      if (valor > 0) out.fixas.push({ nome: l.trim(), valor, pago: (typeof sit === "string" && sa(sit) === "ok") || real >= valor * 0.9, usado: real > 0 && real < valor * 0.9 ? real : 0 });
     });
     const vari = achar(/^contas var/);
     bloco(vari, /total/, (l, lin) => { const v = g(vari.col + 1, lin); if (typeof l !== "string" || typeof v !== "number" || v <= 0) return; if (/cart/.test(sa(l))) out.cartao = r2(out.cartao + v); else out.fixas.push({ nome: l.trim(), valor: r2(v), pago: false }); }, 6);
@@ -1413,7 +1423,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       const diaDe = (nome) => { const y = ant && ant.fixas.find((f) => sa(f.nome) === sa(nome)); return (y && y.dia) || (F.cfg().fixas.find((f) => sa(f.nome) === sa(nome)) || {}).dia || 0; };
       ms[x.mes] = {
         rendas: x.rendas.map((r) => ({ id: J.uid(), nome: r.nome, valor: r.valor })),
-        fixas: x.fixas.map((f) => ({ id: J.uid(), nome: f.nome, valor: f.valor, pago: f.pago || passado, dia: diaDe(f.nome) })),
+        fixas: x.fixas.map((f) => Object.assign({ id: J.uid(), nome: f.nome, valor: f.valor, pago: f.pago || passado, dia: diaDe(f.nome) }, f.usado > 0 && !passado ? { abates: [{ id: J.uid(), v: f.usado, data: J.agora().data, desc: "Planilha" }] } : {})),
         cartao: { valor: x.cartao, pago: passado || !!(ant && ant.cartao.pago) }, poupanca: { valor: x.poupanca, pago: passado || !!(ant && ant.poupanca.pago) },
       };
       x.gastos.forEach((gst) => {

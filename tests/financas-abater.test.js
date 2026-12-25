@@ -156,6 +156,19 @@ function inicio(extra) {
   });
   await caso("definirUsado pela tela: 16 de 80", () => { const a = F.definirUsado("2026-12", "o", 16, 80); igual([a.falta, a.pago], [64, false]); });
 
+  /* ---------- frase longa com dois números (v1.20.3) ---------- */
+  inicio([{ id: "o", nome: "Ônibus", valor: 80, pago: false }]);
+  await caso("IA manda conta_paga 80 para 'tenho 80 separado pro ônibus e gastei 16': abate 16", async () => {
+    await F.executar({ acao: "conta_paga", conta: { nome: "Ônibus", valor: 80 }, _texto: "Jarbas, eu tenho R$80 separado para o ônibus. Eu gastei R$16." }, io);
+    igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 16]);
+  });
+  await caso("IA manda gasto_lancar 80 com a conta, mas ele disse 'gastei 20': abate 20", async () => {
+    await F.executar({ acao: "gasto_lancar", gastos: [{ valor: 80, descricao: "Ônibus", conta: "Ônibus" }], _texto: "tinha 80 do ônibus e gastei 20" }, io);
+    igual([F.abatido(fixa("Ônibus")), fixa("Ônibus").pago], [36, false]);
+  });
+  await caso("'paguei o seguro da moto' (sem número) continua quitando", async () => { await F.executar({ acao: "conta_paga", conta: { nome: "Seguro da moto", valor: 150 }, _texto: "paguei o seguro da moto" }, io); igual(fixa("Seguro da moto").pago, true); });
+  await caso("valorGasto", () => igual([F.valorGasto("eu tenho 82 separado, gastei 16"), F.valorGasto("abasteci 139,50 no carro"), F.valorGasto("tenho 82")], [16, 139.5, 0]));
+
   /* ---------- reparo do que já tinha sido quitado errado ---------- */
   inicio([{ id: "o", nome: "Ônibus", valor: 16, pago: true }, { id: "v", nome: "Convênio", valor: 359, pago: true }]);
   J.store.set("fin.config", Object.assign(F.cfg(), { fixas: [{ nome: "Ônibus", valor: 80 }, { nome: "Convênio", valor: 360 }, { nome: "Gasolina Carro", valor: 200 }] }));
