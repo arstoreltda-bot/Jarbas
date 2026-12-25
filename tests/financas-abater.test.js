@@ -140,6 +140,22 @@ function inicio(extra) {
   inicio([{ id: "o", nome: "Ônibus", valor: 80, pago: false }]);
   await caso("'paguei o ônibus' e depois 'não, foi 16': vira baixa de 16", async () => { await diz("paguei o ônibus"); await diz("não, foi 16"); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 16]); });
 
+  /* ---------- dizer quanto resta (v1.20.2) ---------- */
+  inicio([{ id: "o", nome: "Ônibus", valor: 80, pago: false }]);
+  for (const t of ["faltam 60 do ônibus", "o ônibus tem 60 restantes", "ainda tenho 60 do ônibus", "sobraram 60 do ônibus", "o ônibus está com 60 sobrando"]) await caso(`entende: ${t}`, () => igual([R(t).acao, R(t).conta.restante], ["conta_restante", 60]));
+  await caso("'o ônibus tem 60 restantes': 20 usados, não fica paga", async () => { const f = await diz("o ônibus tem 60 restantes"); assert.match(f, /restam R\$\s60/); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 20]); });
+  await caso("'já usei 30 do ônibus'", async () => { await diz("já usei 30 do ônibus"); igual([F.abatido(fixa("Ônibus")), F.restante(fixa("Ônibus"))], [30, 50]); });
+  await caso("conta quitada por engano (16 de 80, pago): 'faltam 64 do ônibus' volta para 80 com 16 usados", async () => {
+    J.store.set("fin.config", Object.assign(F.cfg(), { fixas: [{ nome: "Ônibus", valor: 80 }] }));
+    F.alterarPlano("2026-12", (q) => { const y = q.fixas.find((z) => z.id === "o"); y.valor = 16; y.pago = true; delete y.abates; });
+    await diz("faltam 64 do ônibus"); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 16]);
+  });
+  await caso("IA manda conta_paga sem valor, mas ele disse o número: abate", async () => {
+    F.alterarPlano("2026-12", (q) => { const y = q.fixas.find((z) => z.id === "o"); y.valor = 80; y.pago = false; delete y.abates; });
+    await F.executar({ acao: "conta_paga", conta: { nome: "Ônibus", valor: null }, _texto: "gastei 16 reais do ônibus" }, io); igual([fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [false, 16]);
+  });
+  await caso("definirUsado pela tela: 16 de 80", () => { const a = F.definirUsado("2026-12", "o", 16, 80); igual([a.falta, a.pago], [64, false]); });
+
   /* ---------- reparo do que já tinha sido quitado errado ---------- */
   inicio([{ id: "o", nome: "Ônibus", valor: 16, pago: true }, { id: "v", nome: "Convênio", valor: 359, pago: true }]);
   J.store.set("fin.config", Object.assign(F.cfg(), { fixas: [{ nome: "Ônibus", valor: 80 }, { nome: "Convênio", valor: 360 }, { nome: "Gasolina Carro", valor: 200 }] }));
