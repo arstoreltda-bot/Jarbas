@@ -127,6 +127,26 @@ function inicio(extra) {
   });
   await caso("IA conhece o que já foi abatido", () => { const c = F.paraIA().fixas.find((x) => x.nome === "Gasolina Carro"); igual([c.jaAbatido, c.falta], [150, 50]); });
 
+  /* ---------- vale para todas as contas, também com "paguei" (v1.20.1) ---------- */
+  inicio([{ id: "o", nome: "Ônibus", valor: 80, pago: false }]);
+  await caso("'paguei o ônibus 20' com 80 separados: abate 20, não quita", async () => { const f = await diz("paguei o ônibus 20"); assert.match(f, /abati R\$\s20 da conta fixa Ônibus/); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus")), lancs().length], [80, false, 20, 0]); });
+  await caso("'paguei a academia, 30': abate 30 de 90", async () => { await diz("paguei a academia, 30"); igual([fixa("Academia").valor, fixa("Academia").pago, F.abatido(fixa("Academia"))], [90, false, 30]); });
+  await caso("IA manda conta_paga com parte do valor: abate", async () => { await F.executar({ acao: "conta_paga", conta: { nome: "Ônibus", valor: 10 } }, io); igual([F.abatido(fixa("Ônibus")), fixa("Ônibus").pago], [30, false]); });
+  await caso("'paguei 25 no uber' sem conta Uber: gasto comum", async () => { await diz("gastei 25 no uber"); igual(lancs().length, 1); });
+  await caso("pagando o resto completa a conta", async () => { await diz("paguei o ônibus 50"); igual([fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [true, 80]); });
+  await caso("conta inteira com valor diferente continua quitando", async () => { await diz("paguei o seguro da moto 155"); igual([fixa("Seguro da moto").pago, fixa("Seguro da moto").valor], [true, 155]); });
+  await caso("'paguei o seguro da moto' sem valor: quita", async () => { await diz("ainda não paguei o seguro da moto"); await diz("paguei o seguro da moto"); igual(fixa("Seguro da moto").pago, true); });
+
+  inicio([{ id: "o", nome: "Ônibus", valor: 80, pago: false }]);
+  await caso("'paguei o ônibus' e depois 'não, foi 16': vira baixa de 16", async () => { await diz("paguei o ônibus"); await diz("não, foi 16"); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 16]); });
+
+  /* ---------- reparo do que já tinha sido quitado errado ---------- */
+  inicio([{ id: "o", nome: "Ônibus", valor: 16, pago: true }, { id: "v", nome: "Convênio", valor: 359, pago: true }]);
+  J.store.set("fin.config", Object.assign(F.cfg(), { fixas: [{ nome: "Ônibus", valor: 80 }, { nome: "Convênio", valor: 360 }, { nome: "Gasolina Carro", valor: 200 }] }));
+  await caso("ônibus quitado com 16 (padrão 80) volta para 80 com 16 já abatidos", () => { const r = F.repararQuitadas("2026-12"); igual(r.map((x) => x.nome), ["Ônibus"]); igual([fixa("Ônibus").valor, fixa("Ônibus").pago, F.abatido(fixa("Ônibus"))], [80, false, 16]); });
+  await caso("conta paga com valor quase igual ao padrão não mexe", () => igual([fixa("Convênio").valor, fixa("Convênio").pago], [359, true]));
+  await caso("rodar de novo não muda nada", () => igual(F.repararQuitadas("2026-12").length, 0));
+
   console.log(`${ok} ok, ${falhas} falha(s)`);
   if (falhas) process.exitCode = 1;
 })();

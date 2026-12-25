@@ -623,6 +623,27 @@
     const aba = J.store.get("fin.aba", ""); if (aba === "plano") J.store.set("fin.aba", "contas");
   })();
 
+  /* ================= reparo (v1.20.1) =================
+     antes, "paguei o ônibus 16" quitava a conta inteira e trocava o valor (82 -> 16). Neste mês, conta fixa marcada como paga
+     com valor bem abaixo do padrão (menos de 90%) e sem baixas volta ao valor do padrão, com o que foi pago como baixa parcial. */
+  F.repararQuitadas = function (mes) {
+    const c = F.cfg(), ms = meses(), p = ms[mes]; if (!p) return [];
+    const feitos = [];
+    p.fixas.forEach((x) => {
+      const base = (c.fixas || []).find((y) => sa(y.nome) === sa(x.nome));
+      if (!x.pago || (x.abates && x.abates.length) || !base || !(base.valor > 0) || !(x.valor > 0) || x.valor >= base.valor * 0.9) return;
+      x.abates = [{ id: J.uid(), v: r2(x.valor), data: J.agora().data, desc: "Pago antes" }]; x.valor = r2(base.valor); x.pago = false;
+      feitos.push({ nome: x.nome, pago: F.abatido(x), total: x.valor });
+    });
+    if (feitos.length) { salvarMeses(ms); F.mudou(); }
+    return feitos;
+  };
+  (function reparo1201() {
+    const c = J.store.get("fin.config", null); if (!c || c.reparo1201) return;
+    try { F.repararQuitadas(F.mesAtual()); } catch (e) { console.warn(e); }
+    const c2 = J.store.get("fin.config", {}) || {}; c2.reparo1201 = true; J.store.set("fin.config", c2);
+  })();
+
   /* ================= para o cérebro (IA) ================= */
   F.paraIA = function () {
     const mes = F.mesAtual(), p = F.plano(mes, true), rs = F.resumo(mes);
@@ -644,7 +665,7 @@
   Se o gasto for de uma conta fixa de CONTEXTO.financas.fixas (ex.: "desconta 139 da gasolina do carro", "abate 50 da despesa fixa Gasolina Carro"), continua "gasto_lancar" e ponha "conta":"nome da conta" dentro do item; o app dá baixa parcial na conta (não é gasto a mais).
 - "gasto_destino": resposta à pergunta "é da conta fixa ou gasto a mais?" sobre o último gasto, ou pedido para passar um gasto já lançado para uma conta fixa ("é da despesa fixa", "foi da gasolina carro", "é gasto a mais", "abate a gasolina de hoje da conta fixa"): "destino" = "conta" ou "extra"; "conta" = {"nome": conta de CONTEXTO.financas.fixas ou ""}; "termo" = nome do gasto se ele disser qual (senão vazio).
 - "receita_lancar": entrou dinheiro a mais ("recebi 150 de extra", "entrou 200 de venda"): "gastos" no mesmo formato (valor, descricao, data).
-- "conta_paga": ele pagou uma conta FIXA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou.
+- "conta_paga": ele pagou uma conta FIXA INTEIRA que está em CONTEXTO.financas.fixas ("paguei o convênio", "paguei o seguro da moto", "paguei a fatura do cartão", "já guardei a poupança"). "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas, "valor": número se ele disser um valor, senão null}. "desfazer": true se ele disser que ainda NÃO pagou. Se ele pagou/gastou só UMA PARTE do valor separado para a conta ("paguei 16 do ônibus" e o ônibus tem 82), use "gasto_lancar" com "conta" no item: o app abate do que foi separado.
 - "conta_alterar": o VALOR de uma conta fixa, da renda, do cartão ou da poupança mudou daqui para frente ("a conta da Claro aumentou para 90", "o convênio agora é 380", "meu salário agora é 2100", "a fatura do cartão veio 650"), ou ele quer adicionar/tirar uma conta fixa. "conta" = {"nome": o nome como está em CONTEXTO.financas.fixas ou rendas (ex.: Claro/celular → a conta de celular da lista),"valor": número,"nova": true só se ele pedir para ADICIONAR conta que não existe,"remover": true se pedir para tirar}. Vale para este mês e os próximos.
 - "meta_guardar": ele guardou dinheiro num cofrinho/objetivo ("guardei 170 pro casamento do Victor", "coloquei 50 na reserva da viagem"): "gastos" = [{"valor":número,"descricao":"nome do cofrinho (de CONTEXTO.financas.cofrinhos se existir)"}]. "desfazer": true se ele TIROU dinheiro do cofrinho.
 - "divida_add": ele pegou dinheiro emprestado ("peguei 92 emprestado com o João", "o João me emprestou 50"): "gastos" = [{"valor":número ou null,"descricao":"com quem"}].
@@ -941,6 +962,11 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
         const nome = (r.conta && r.conta.nome) || r.nome || "";
         const c = F.acharConta(mes, nome);
         if (!c) { await dizer(`Não encontrei a conta ${nome || "que o senhor disse"} entre as contas fixas deste mês, senhor. Quer que eu lance como gasto?`); return; }
+        /* "paguei 16 do ônibus" com 82 separados: é parte da conta -> baixa parcial (vale para todas as contas fixas) */
+        const vp = r.conta && F.num(r.conta.valor), fx = c.id !== "cartao" && c.id !== "poupanca" ? c : null;
+        if (!r.desfazer && fx && vp > 0 && !fx.pago && (F.abatido(fx) > 0 || vp < fx.valor * 0.9)) {
+          return F.executar({ acao: "gasto_lancar", paraConta: true, gastos: [{ valor: vp, descricao: fx.nome, conta: fx.nome }] }, io);
+        }
         const p = F.marcarPaga(mes, c.id, !r.desfazer, r.conta && r.conta.valor);
         lembrarUltima({ tipo: "conta_paga", id: c.id, mes, desfazer: !!r.desfazer });
         const alvo = c.id === "cartao" ? p.cartao : c.id === "poupanca" ? p.poupanca : p.fixas.find((x) => x.id === c.id);
@@ -1049,7 +1075,14 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
           return dizer(`Corrigido, senhor: ${u.nome} agora é ${F.brl(v)}, neste mês e nos próximos.` + fraseSaldo(F.resumo(mes)));
         }
         if (!l && !termo && u && u.tipo === "conta_paga" && !u.desfazer && v > 0) {
-          const c = F.acharConta(u.mes || mes, "") || null; void c;
+          const x0 = (F.plano(u.mes || mes, false) || { fixas: [] }).fixas.find((y) => y.id === u.id), base = x0 && F.cfg().fixas.find((y) => sa(y.nome) === sa(x0.nome));
+          const total = base && base.valor > 0 ? base.valor : x0 && x0.valor;
+          if (x0 && total && v < total * 0.9) { /* "não, foi 16": era só uma parte da conta */
+            F.alterarPlano(u.mes || mes, (q) => { const y = q.fixas.find((z) => z.id === u.id); if (y) { y.valor = total; y.pago = false; delete y.abates; } });
+            const a = F.abater(u.mes || mes, u.id, v, { desc: x0.nome });
+            lembrarUltima({ tipo: "abate", mes: u.mes || mes, id: u.id, abId: a.abId, usado: a.usado, valor: v, desc: x0.nome, data: J.agora().data, valorAntes: total, sobraId: null });
+            return dizer(`Corrigido, senhor: abati ${F.brlF(a.usado)} da conta fixa ${a.nome}. ${cap(F.fraseAbate(a))}.` + fraseSaldo(F.resumo(mes)));
+          }
           F.marcarPaga(u.mes || mes, u.id, true, v);
           return dizer(`Corrigido, senhor: a conta foi paga com ${F.brl(v)}.` + fraseSaldo(F.resumo(mes)));
         }
