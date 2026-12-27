@@ -217,8 +217,20 @@
     return d;
   }
   F.venceEm = venceEm;
+  /* previsão em palavras claras: o que é real (saldo) e o que é só projeção pelo ritmo (v1.21.1)
+     { tom: "pos"|"alerta"|"neg", texto } ou null */
+  F.frasePrevisao = function (rs) {
+    if (!rs || !rs.atual || !(rs.livre > 0)) return null;
+    const ate = fmtD(rs.per.ate), media = rs.diasPassados ? r2(rs.gasto / rs.diasPassados) : 0;
+    if (rs.saldo < -0.005) return { tom: "neg", texto: `Os gastos do dia a dia já passaram ${F.brl(-rs.saldo)} do livre do mês.` };
+    if (rs.saldo < 0.005) return { tom: "alerta", texto: `O livre do mês acabou, mas o senhor não está negativo. Sem novos gastos até ${ate}, o mês fecha em ${F.brl(0)}.` };
+    if (rs.previsto == null) return null;
+    if (rs.previsto >= 0) return { tom: "pos", texto: `Restam ${F.brl(rs.saldo)}. Se continuar gastando cerca de ${F.brl(media)} por dia, sobram uns ${F.brl(rs.previsto)} no fim do mês.` };
+    return { tom: "alerta", texto: `Restam ${F.brl(rs.saldo)}, o senhor não está negativo. É só uma previsão: se continuar gastando cerca de ${F.brl(media)} por dia, faltariam uns ${F.brl(-rs.previsto)} até ${ate}. Para não faltar, até ${F.brl(rs.porDia)} por dia.` };
+  };
   F.status = function (rs) {
-    if (rs.saldo < 0) return { tom: "neg", txt: "Passou do limite" };
+    if (rs.saldo < -0.005) return { tom: "neg", txt: "Passou do limite" };
+    if (rs.atual && Math.abs(rs.saldo) < 0.005 && rs.gasto > 0) return { tom: "alerta", txt: "Livre acabou" };
     if (!rs.atual || rs.livre <= 0) return { tom: "ok", txt: "" };
     if (rs.ritmo > 0.12 || rs.hojePode < 0) return { tom: "alerta", txt: "Acima do ritmo" };
     return { tom: "ok", txt: "No ritmo" };
@@ -387,7 +399,8 @@
   };
   F.fraseConferir = function (mes) {
     const k = F.conferir(mes), rs = k.rs;
-    const ini = rs.saldo < 0 ? `O saldo está em ${F.brl(rs.saldo)}, senhor. ` : `O saldo está em ${F.brl(rs.saldo)}, senhor, não está negativo. `;
+    const fp = F.frasePrevisao(rs);
+    const ini = rs.saldo < -0.005 ? `O saldo está em ${F.brl(rs.saldo)}, senhor. ` : `O senhor não está negativo: o saldo do mês está em ${F.brl(rs.saldo)}.${fp && fp.tom !== "pos" && rs.previsto != null && rs.previsto < 0 ? ` O valor em vermelho que apareceu era só uma previsão pelo ritmo dos gastos (gastando no mesmo ritmo até ${fmtD(rs.per.ate)}), não um gasto feito.` : ""} `;
     const s = k.suspeitos.length ? ` Encontrei ${k.suspeitos.length === 1 ? "um ponto" : k.suspeitos.length + " pontos"} que podem estar contados duas vezes: ${k.suspeitos.map((x) => x.texto).join(" ")} Abri na tela para o senhor corrigir com um toque.` : " Não encontrei gasto contado duas vezes.";
     return ini + k.conta + s + (k.obs.length ? " " + k.obs.join(" ") : "");
   };
@@ -555,7 +568,8 @@
     const add = (tom, ico, texto) => out.push({ tom, ico, texto });
     if (rs.atual && rs.plano) {
       if (rs.saldo < 0) add("neg", "⛔", `O senhor passou ${F.brl(-rs.saldo)} do que havia para gastar. Vale segurar o lazer até ${fmtD(rs.per.ate)}.`);
-      else if (rs.livre > 0 && rs.ritmo > 0.12 && rs.diasPassados >= 2) add("alerta", "⚡", `Já foi ${pct(rs.gasto, rs.livre)}% do dinheiro livre em ${pct(rs.diasPassados, rs.diasTotal)}% do mês. Para fechar no azul, o ideal é até ${F.brl(rs.porDia)} por dia.`);
+      else if (rs.livre > 0 && rs.atual && Math.abs(rs.saldo) < 0.005 && rs.gasto > 0) add("alerta", "⚡", `O dinheiro livre do mês acabou (sem ficar negativo). O ideal é não ter novos gastos até ${fmtD(rs.per.ate)}.`);
+      else if (rs.livre > 0 && rs.ritmo > 0.12 && rs.diasPassados >= 2) add("alerta", "⚡", `Já foi ${pct(rs.gasto, rs.livre)}% do dinheiro livre em ${pct(rs.diasPassados, rs.diasTotal)}% do mês. Para não faltar, o ideal é até ${F.brl(rs.porDia)} por dia.`);
       else if (rs.previsto != null && rs.previsto > 0 && rs.ritmo < -0.08 && rs.diasPassados >= 5) add("bom", "🌟", `Muito bem, senhor: está gastando abaixo do ritmo. Seguindo assim, sobram cerca de ${F.brl(rs.previsto)} no fim do mês.`);
       /* contas vencendo */
       rs.aPagar.filter((x) => x.vence).forEach((x) => {
@@ -634,7 +648,7 @@
         a = { nivel: 1, titulo: "Gasto alto hoje", texto: `Senhor, hoje os gastos já somam ${F.brl(rs.gastoHoje)}, ${rs.gastoHoje >= ideal * 3 ? "bem mais que o" : "mais que o dobro do"} ideal do dia (${F.brl(ideal)}). Para compensar, os próximos dias ficam com cerca de ${F.brl(rs.porDia)} cada.` };
       } else if (usado < 75 && rs.previsto != null && rs.previsto < 0 && rs.ritmo > 0.15 && (!st.ritmoEm || dias(st.ritmoEm, hoje) > 7)) {
         st.ritmoEm = hoje;
-        a = { nivel: 1, titulo: "Ritmo de gastos acima do ideal", texto: `Senhor, no ritmo atual o mês fecharia ${F.brl(-rs.previsto)} no vermelho. Para fechar no azul, o ideal é até ${F.brl(rs.porDia)} por dia até ${ateTxt}.` };
+        a = { nivel: 1, titulo: "Ritmo de gastos acima do ideal", texto: `Senhor, ainda restam ${F.brl(rs.saldo)}, mas se continuar nesse ritmo faltariam uns ${F.brl(-rs.previsto)} até ${ateTxt}. Para não faltar, o ideal é até ${F.brl(rs.porDia)} por dia.` };
       }
     }
     if (!a) return null;
@@ -753,7 +767,7 @@
 - Simulação sem criar ("quanto vai dar se eu guardar 300 por mês por 12 meses?"): "financas_ver" com filtro {"foco":"simular_meta","valor":300,"meses":12}.
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
-- "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"conferir"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "conferir" = por que o saldo está negativo / onde está contando errado / o que gastou a mais; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
+- "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"conferir"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "conferir" = por que o saldo está negativo ou "no vermelho" / onde está contando errado / o que gastou a mais (a previsão pelo ritmo NÃO é gasto feito: o app explica); "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
 - "gasto_corrigir": ele corrige um valor ou nome que acabou de lançar ("não, foi 50", "na verdade foi 32", "o lanche foi 50 e não 25", "corrige o último para 50"): "valor" = número certo; "termo" = nome do gasto se ele disser qual (senão vazio); "descricao" = nome novo se ele corrigir o nome. Nunca lance um gasto novo para uma correção.
 - "gasto_apagar": apagar lançamentos ("apaga o último gasto", "tira o uber de ontem", "lancei errado"): "ids" de CONTEXTO.financas.ultimos.
 - "financas_abrir": ele quer ver/abrir as finanças ou a planilha.
@@ -917,7 +931,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     /* "posso gastar 120 num tênis?" */
     if ((g = t.match(/^(?:eu )?(?:posso|consigo|da pra|da para|daria pra|daria para|tenho como) (?:gastar|comprar|pagar|torrar)\b.*?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)))
       return { acao: "financas_ver", filtro: { foco: "simular", valor: F.num(g[1]) } };
-    if (/\b(por ?que|porque|como)\b.*\b(saldo|livre|conta|financas|mes)\b.*\b(negativ|vermelho|estour|passou)|\b(negativ|vermelho)\b.*\b(por ?que|porque)\b|^(onde|o que) (eu )?(estou|to|tô|esta|ta) (gastando|contando)( a mais| errado)|^confere (o |meu )?(saldo|financas|mes)|^(onde|o que) (esta|ta) (contando|contado) errado/.test(t)) return { acao: "financas_ver", filtro: { foco: "conferir" } };
+    if (/\b(por ?que|porque|como)\b.*\b(saldo|livre|conta|financas|mes)\b.*\b(negativ|vermelho|estour|passou)|\b(negativ|vermelho)\b.*\b(por ?que|porque)\b|\b(por ?que|porque)\b.*\b(negativ|vermelho|no azul|a mais do (livre|limite))|^(onde|o que) (eu )?(estou|to|tô|esta|ta) (gastando|contando)( a mais| errado)|^confere (o |meu )?(saldo|financas|mes)|^(onde|o que) (esta|ta) (contando|contado) errado/.test(t)) return { acao: "financas_ver", filtro: { foco: "conferir" } };
     if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para) gastar hoje|^quanto (tenho|posso usar) (pra|para) (gastar )?hoje|^meu limite de hoje/.test(t)) return { acao: "financas_ver", filtro: { foco: "hoje" } };
     if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para|tenho (pra|para)) gastar|^quanto (me )?(sobrou|sobra|resta|ainda tenho)|^(qual (e )?)?(o )?meu saldo|^saldo do mes$|^quanto (eu )?(ainda )?tenho( ainda)?( pra gastar| para gastar| disponivel| livre| no mes| esse mes| este mes)?$/.test(t))
       return { acao: "financas_ver", filtro: { foco: "saldo" } };
@@ -952,6 +966,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if (!rs.plano && !rs.renda) return "";
     if (rs.saldo < 0) return ` Atenção, senhor: este mês já passou ${F.brl(-rs.saldo)} do que havia para gastar.`;
     if (!rs.atual) return ` Restam ${F.brl(rs.saldo)} para gastar no mês.`;
+    if (Math.abs(rs.saldo) < 0.005 && rs.gasto > 0) return ` O livre do mês acabou: restam ${F.brl(0)}, sem ficar negativo.`;
     if (rs.hojePode < 0) return ` Hoje já passou ${F.brl(-rs.hojePode)} do ideal do dia; ainda restam ${F.brl(rs.saldo)} no mês.`;
     return ` Restam ${F.brl(rs.saldo)} no mês${rs.diasRest > 1 ? `; hoje ainda dá para ${F.brl(rs.hojePode)}` : ""}.`;
   }
@@ -1329,6 +1344,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if (foco === "hoje") {
       if (!rs.atual) return F.responder({ foco: "saldo", mes });
       if (rs.saldo < 0) return `Hoje o ideal é não gastar, senhor: o mês já passou ${F.brl(-rs.saldo)} do limite.`;
+      if (rs.atual && Math.abs(rs.saldo) < 0.005) return `O livre do mês acabou, senhor: restam ${F.brl(0)}, sem ficar negativo. O ideal é não gastar mais até ${fmtD(rs.per.ate)}.`;
       if (rs.hojePode < 0) return `Hoje o senhor já gastou ${F.brl(rs.gastoHoje)}, ${F.brl(-rs.hojePode)} acima do ideal do dia. Ainda restam ${F.brl(rs.saldo)} até ${fmtD(rs.per.ate)}.`;
       return `Hoje o senhor pode gastar até ${F.brl(rs.hojePode)}${rs.gastoHoje ? `; já foram ${F.brl(rs.gastoHoje)}` : ""}. No mês restam ${F.brl(rs.saldo)} para ${rs.diasRest} dia${rs.diasRest > 1 ? "s" : ""}.`;
     }
@@ -1336,7 +1352,8 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       if (!rs.atual) return F.responder({ foco: "resumo", mes });
       if (rs.previsto == null) return `Ainda é cedo para prever, senhor: o mês começou há ${rs.diasPassados} dia${rs.diasPassados > 1 ? "s" : ""}. Por enquanto restam ${F.brl(rs.saldo)}.`;
       const media = r2(rs.gasto / rs.diasPassados);
-      return rs.previsto >= 0 ? `No ritmo atual, de ${F.brl(media)} por dia, o senhor fecha ${nm} com cerca de ${F.brl(rs.previsto)} sobrando.` : `No ritmo atual, de ${F.brl(media)} por dia, ${nm} fecharia ${F.brl(-rs.previsto)} no vermelho. Para fechar no azul, o ideal é até ${F.brl(rs.porDia)} por dia.`;
+      void media; const fp = F.frasePrevisao(rs); if (fp) return fp.texto;
+      return `Restam ${F.brl(rs.saldo)} em ${nm}, senhor.`;
     }
     if (foco === "resumo") {
       const ins = F.insights(mes).filter((i) => i.tom !== "info").slice(0, 2).map((i) => " " + i.texto).join("");
@@ -1558,13 +1575,14 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     if (rs.futuro) { rot = "Previsto para gastar"; grande = rs.livre; sub = `Começa em ${fmtD(rs.per.de)}`; }
     else if (rs.atual) {
       rot = "Hoje o senhor pode gastar"; grande = Math.max(0, rs.hojePode);
-      sub = rs.saldo < 0 ? `O mês passou ${F.brl(-rs.saldo)} do limite` : rs.hojePode < 0 ? `Hoje passou ${F.brl(-rs.hojePode)} do ideal do dia` : rs.gastoHoje ? `Já gastou ${F.brl(rs.gastoHoje)} hoje` : rs.diasRest > 1 ? `Faltam ${rs.diasRest} dias, até ${fmtD(rs.per.ate)}` : "Último dia do mês";
+      sub = rs.saldo < 0 ? `O mês passou ${F.brl(-rs.saldo)} do limite` : Math.abs(rs.saldo) < 0.005 && rs.gasto > 0 ? "O livre do mês acabou, sem ficar negativo" : rs.hojePode < 0 ? `Hoje passou ${F.brl(-rs.hojePode)} do ideal do dia` : rs.gastoHoje ? `Já gastou ${F.brl(rs.gastoHoje)} hoje` : rs.diasRest > 1 ? `Faltam ${rs.diasRest} dias, até ${fmtD(rs.per.ate)}` : "Último dia do mês";
     } else { rot = rs.saldo >= 0 ? "Sobrou no mês" : "Passou do limite"; grande = Math.abs(rs.saldo); }
     const gastoPct = rs.livre > 0 ? (rs.gasto / rs.livre) * 100 : rs.gasto > 0 ? 100 : 0;
     const tempoPct = rs.atual ? (rs.diasPassados / rs.diasTotal) * 100 : rs.futuro ? 0 : 100;
     const met = (r, v, cls) => el("div", { class: "fx-met" }, el("small", { text: r }), el("b", { class: cls || "", text: F.brl(v) }));
     let prev = null;
-    if (rs.atual && rs.previsto != null) prev = el("div", { class: "fx-prev " + (rs.previsto >= 0 ? "pos" : "neg") }, el("span", { text: "🔮" }), el("span", { text: rs.previsto >= 0 ? `No ritmo atual, o mês fecha com ${F.brl(rs.previsto)} sobrando.` : `No ritmo atual, o mês fecha ${F.brl(-rs.previsto)} no vermelho.` }));
+    const fpH = F.frasePrevisao(rs);
+    if (fpH && rs.saldo >= -0.005) prev = el("div", { class: "fx-prev " + (fpH.tom === "pos" ? "pos" : "") }, el("span", { text: fpH.tom === "pos" ? "🔮" : "ℹ️" }), el("span", { text: fpH.texto }));
     else if (rs.atual && rs.livre > 0) prev = el("div", { class: "fx-prev" }, el("span", { text: "🗓️" }), el("span", { text: `Para o dinheiro durar até ${fmtD(rs.per.ate)}: até ${F.brl(rs.porDia || 0)} por dia.` }));
     return el("div", { class: "card fx-heroi t-" + st.tom },
       el("div", { class: "fx-heroi-top" },
@@ -1809,7 +1827,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       linhaC("Contas que faltam pagar", rs.faltaPagar, "− "),
       el("div", { class: "fn-sep" }),
       linhaC(sobra < 0 ? "Vai faltar no mês" : "Vai sobrar livre no mês", sobra, sobra < 0 ? "− " : "", "total" + (sobra < 0 ? " neg" : ""), rs.atual && rs.diasRest > 1 && sobra > 0 ? `cerca de ${F.brl(sobra / rs.diasRest)} por dia até ${fmtD(rs.per.ate)}` : ""),
-      rs.previsto != null ? el("p", { class: "fx-nota " + (rs.previsto >= 0 ? "" : "neg"), text: `🔮 No ritmo atual dos gastos variáveis, o mês fecha ${rs.previsto >= 0 ? `com ${F.brl(rs.previsto)} sobrando` : `${F.brl(-rs.previsto)} no vermelho`}.` }) : null);
+      (() => { const fp = F.frasePrevisao(rs); return fp ? el("p", { class: "fx-nota " + (fp.tom === "neg" ? "neg" : ""), text: `${fp.tom === "pos" ? "🔮" : "ℹ️"} ${fp.texto}` }) : null; })());
   }
   function seletorArquivo() {
     let arq = document.getElementById("fn-arquivo");

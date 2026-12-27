@@ -65,6 +65,29 @@ const saldo = () => F.resumo("2026-12").saldo;
     for (const t of ["por que meu saldo está negativo?", "porque meu saldo tá negativo", "onde está contando errado", "o que eu tô gastando a mais"]) igual([t, (R(t) || {}).filtro && R(t).filtro.foco], [t, "conferir"]);
     await diz("por que meu saldo está negativo?"); assert.match(falado.pop(), /Renda R\$.*livre de R\$/);
   });
+  /* ---------- previsão não é dívida (v1.21.1) ---------- */
+  inicio();
+  await caso("livre todo gasto: 'acabou, não está negativo', sem vermelho", async () => {
+    F.lancar({ tipo: "despesa", valor: 620, descricao: "Mercado", data: "2026-12-06" });
+    const rs = F.resumo("2026-12"), fp = F.frasePrevisao(rs);
+    igual([rs.saldo, fp.tom], [0, "alerta"]); assert.match(fp.texto, /não está negativo/); assert.doesNotMatch(fp.texto, /vermelho/);
+    assert.match(F.responder({ foco: "previsao" }), /não está negativo/);
+    assert.match(F.responder({ foco: "hoje" }), /acabou.*sem ficar negativo/);
+  });
+  await caso("'por que passou 66 reais a mais em vermelho?' explica que é previsão", async () => {
+    const t = "por que passou 66 reais a mais em vermelho?"; igual(R(t).filtro.foco, "conferir");
+    const f = await diz(t); assert.match(f, /não está negativo/);
+  });
+  inicio();
+  await caso("ainda resta dinheiro, mas o ritmo é alto: 'restam X, só previsão'", () => {
+    F.lancar({ tipo: "despesa", valor: 600, descricao: "Mercado", data: "2026-12-06" });
+    const fp = F.frasePrevisao(F.resumo("2026-12")); igual(fp.tom, "alerta"); assert.match(fp.texto, /^Restam R\$\s20,00, o senhor não está negativo. É só uma previsão/);
+  });
+  inicio();
+  await caso("passou do livre de verdade: diz quanto passou", () => {
+    F.lancar({ tipo: "despesa", valor: 650, descricao: "Mercado", data: "2026-12-06" });
+    const fp = F.frasePrevisao(F.resumo("2026-12")); igual(fp.tom, "neg"); assert.match(fp.texto, /passaram R\$\s30,00 do livre/);
+  });
   console.log(`${ok} ok, ${falhas} falha(s)`);
   if (falhas) process.exitCode = 1;
 })();
