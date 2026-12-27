@@ -79,9 +79,16 @@ const saldo = () => F.resumo("2026-12").saldo;
     const f = await diz(t); assert.match(f, /não está negativo/);
   });
   inicio();
-  await caso("ainda resta dinheiro, mas o ritmo é alto: 'restam X, só previsão'", () => {
+  await caso("um gasto grande avulso não vira média diária", () => {
     F.lancar({ tipo: "despesa", valor: 600, descricao: "Mercado", data: "2026-12-06" });
-    const fp = F.frasePrevisao(F.resumo("2026-12")); igual(fp.tom, "alerta"); assert.match(fp.texto, /^Restam R\$\s20,00, o senhor não está negativo. É só uma previsão/);
+    const rs = F.resumo("2026-12"), fp = F.frasePrevisao(rs); igual([rs.mediaDia, fp.tom], [0, "pos"]);
+  });
+  inicio();
+  await caso("gastos do dia a dia acima do ritmo: alerta amarelo com a média, sem dizer que já está negativo", () => {
+    for (const d of ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"]) F.lancar({ tipo: "despesa", valor: 40, descricao: "Lanche", data: d });
+    const rs = F.resumo("2026-12"), fp = F.frasePrevisao(rs);
+    igual([rs.mediaDia, rs.saldo, fp.tom], [40, 460, "alerta"]);
+    assert.match(fp.texto, /^Restam R\$\s460,00, o senhor não está negativo. Atenção: se o senhor seguir com a média de R\$\s40,00 por dia, o mês fecha R\$\s620,00 no vermelho/);
   });
   inicio();
   await caso("passou do livre de verdade: diz quanto passou", () => {

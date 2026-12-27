@@ -509,3 +509,5 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .fx-conf-calc{display:grid;gap:8px;padding:14px}
 .fx-sus{display:grid;gap:10px;padding:12px 14px}
 .fx-sus p{margin:0;line-height:1.4}
+.fx-prev.alerta span:last-child{color:var(--alerta)}
+.fx-nota.alerta{color:var(--alerta)}
