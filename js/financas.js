@@ -332,11 +332,65 @@
     const mes = l.mes || F.mesDe(l.data);
     const r = F.abater(mes, contaId, l.valor, { data: l.data, desc: l.descricao, forcar });
     if (!r || !(r.usado > 0)) return r;
-    if (r.sobra > 0) F.alterar(l.id, { valor: r.sobra }); else F.remover(l.id);
+    if (r.sobra > 0) { F.alterar(l.id, { valor: r.sobra }); F.ignorarSuspeita("conta:" + l.id); } else F.remover(l.id);
     return Object.assign(r, { mes, desc: l.descricao, data: l.data });
   };
   /* frase: "Gasolina Carro: R$ 139 de R$ 278, faltam R$ 139" */
   F.fraseAbate = (r) => r.pago ? `${r.nome} completa (${F.brlF(r.total)}), marcada como paga` : `${r.nome}: já foram ${F.brlF(r.abatido)} de ${F.brlF(r.total)}, faltam ${F.brlF(r.falta)}`;
+
+  /* ================= conferir: de onde vem o negativo e o que pode estar contado duas vezes =================
+     nada é apagado sozinho: cada suspeita tem um botão que só age com o toque dele. */
+  const conferidos = () => J.store.get("fin.conferidos", []) || [];
+  F.ignorarSuspeita = (chave) => { J.store.set("fin.conferidos", conferidos().concat(chave).slice(-200)); F.mudou(); };
+  F.conferir = function (mes) {
+    mes = mes || F.mesAtual();
+    const rs = F.resumo(mes), p = rs.plano, c = F.cfg(), ign = new Set(conferidos()), sus = [];
+    const add = (o) => { if (!ign.has(o.chave)) sus.push(o); };
+    const desp = rs.desp.filter((l) => !l.metaId);
+    /* 1) gasto nos Gastos que também está (ou deveria estar) dentro de uma conta fixa já separada */
+    if (p) desp.forEach((l) => {
+      const cd = F.contaDoGasto(mes, l.descricao), x = cd.conta || (cd.duvida.length === 1 ? cd.duvida[0] : null);
+      if (!x) return;
+      const igual = (x.abates || []).some((a) => Math.abs(a.v - l.valor) < 0.01);
+      if (!igual && !(F.abatido(x) > 0) && !x.pago) return; // conta sem nada usado: provavelmente o app já perguntou na hora
+      add({ chave: "conta:" + l.id, tipo: "conta", lancId: l.id, contaId: x.id, valor: l.valor, jaAbatido: igual,
+        texto: igual ? `${l.descricao}, ${F.brl(l.valor)}, está nos Gastos e também já foi abatido da conta fixa ${x.nome}. Está contado duas vezes.`
+          : `${l.descricao}, ${F.brl(l.valor)}, está nos Gastos, mas parece ser da conta fixa ${x.nome}, que já tem ${F.brl(x.valor)} separados no mês.` });
+    });
+    /* 2) "guardei na poupança" nos Gastos, com a poupança do mês já separada no plano */
+    if (p && p.poupanca.valor > 0) rs.desp.filter((l) => l.metaId === "poupanca").forEach((l) => add({ chave: "poup:" + l.id, tipo: "poupanca", lancId: l.id, valor: l.valor,
+      texto: `"${l.descricao}", ${F.brl(l.valor)}, está nos Gastos, e a poupança do mês (${F.brl(p.poupanca.valor)}) já sai do livre pelo plano. Se é a mesma poupança, está contada duas vezes.` }));
+    /* 3) o mesmo gasto lançado duas vezes (ex.: veio da planilha e foi lançado no app) */
+    const vistos = {};
+    desp.forEach((l) => {
+      const k = `${r2(l.valor)}|${palavras(l.descricao).join(" ")}`, o = vistos[k];
+      if (o && (o.data === l.data || (o.origem === "planilha") !== (l.origem === "planilha"))) add({ chave: "dup:" + l.id, tipo: "duplicado", lancId: l.id, valor: l.valor, texto: `${l.descricao}, ${F.brl(l.valor)}, aparece duas vezes nos Gastos (${fmtD(o.data)} e ${fmtD(l.data)}).` });
+      else vistos[k] = l;
+    });
+    /* de onde vem o número: o que mudou em relação ao padrão do mês */
+    const obs = [];
+    const rendaPadrao = soma(c.rendas || []);
+    if (p && rendaPadrao > 0 && rs.rendaPlano < rendaPadrao - 0.01) obs.push(`A renda deste mês está em ${F.brl(rs.rendaPlano)}, mas o padrão é ${F.brl(rendaPadrao)}. Faltou lançar ${F.brl(rendaPadrao - rs.rendaPlano)} (salário ou vale?).`);
+    if (p) p.fixas.forEach((x) => { const b = (c.fixas || []).find((y) => sa(y.nome) === sa(x.nome)); if (b && b.valor > 0 && x.valor > b.valor + 0.01) obs.push(`A conta ${x.nome} está com ${F.brl(x.valor)} neste mês (o padrão é ${F.brl(b.valor)}): ${F.brl(x.valor - b.valor)} a mais saíram do livre.`); });
+    if (rs.noCartao > 0) obs.push(`Compras no cartão deste mês somam ${F.brl(rs.noCartao)} e entram na fatura, tirando do livre.`);
+    const conta = [`Renda ${F.brl(rs.renda)}`, `contas fixas ${F.brl(rs.fixas)}`, `cartão ${F.brl(rs.cartao)}`, `poupança ${F.brl(rs.poupanca)}`];
+    return { rs, suspeitos: sus, obs, conta: `${conta[0]} − ${conta.slice(1).join(" − ")} = livre de ${F.brl(rs.livre)}. Gastos do dia a dia: ${F.brl(rs.gasto)}. Saldo: ${F.brl(rs.saldo)}.`,
+      duplo: r2(soma(sus.filter((s) => s.tipo !== "conta" || s.jaAbatido))) };
+  };
+  /* resolve uma suspeita (só pelo toque dele) */
+  F.resolverSuspeita = function (s) {
+    const l = F.obter(s.lancId); if (!l) return null;
+    if (s.tipo === "conta") { if (s.jaAbatido) { F.remover(l.id); return { ok: true, texto: "Tirado dos Gastos (já estava na conta)" }; } const a = F.moverParaConta(l.id, s.contaId); return { ok: true, texto: a && a.usado > 0 ? `Abatido da conta ${a.nome}` : "Ficou nos Gastos" }; }
+    if (s.tipo === "poupanca") { const mes = l.mes || F.mesDe(l.data); F.remover(l.id); F.marcarPaga(mes, "poupanca", true); return { ok: true, texto: "Contado como a poupança do mês" }; }
+    if (s.tipo === "duplicado") { F.remover(l.id); return { ok: true, texto: "Lançamento repetido apagado" }; }
+    return null;
+  };
+  F.fraseConferir = function (mes) {
+    const k = F.conferir(mes), rs = k.rs;
+    const ini = rs.saldo < 0 ? `O saldo está em ${F.brl(rs.saldo)}, senhor. ` : `O saldo está em ${F.brl(rs.saldo)}, senhor, não está negativo. `;
+    const s = k.suspeitos.length ? ` Encontrei ${k.suspeitos.length === 1 ? "um ponto" : k.suspeitos.length + " pontos"} que podem estar contados duas vezes: ${k.suspeitos.map((x) => x.texto).join(" ")} Abri na tela para o senhor corrigir com um toque.` : " Não encontrei gasto contado duas vezes.";
+    return ini + k.conta + s + (k.obs.length ? " " + k.obs.join(" ") : "");
+  };
 
   /* ================= cofrinhos (metas) =================
      "Poupança" é o cofrinho principal: soma o que foi guardado nos meses (poupança marcada como guardada)
@@ -699,7 +753,7 @@
 - Simulação sem criar ("quanto vai dar se eu guardar 300 por mês por 12 meses?"): "financas_ver" com filtro {"foco":"simular_meta","valor":300,"meses":12}.
 - "receber_add": alguém vai pagar/devolver dinheiro a ele ("o amor vai me passar 19,90 do iCloud", "o Gabriel me deve 30"): "gastos" = [{"valor":número,"descricao":"quem (ex.: Amor)","categoria":"motivo curto ou vazio"}].
 - "receber_ok": ele recebeu um valor que estava a receber (CONTEXTO.financas.aReceber) ("o amor me passou os 19,90", "o Gabriel me pagou"): "conta" = {"nome":"quem","valor": número ou null}.
-- "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
+- "financas_ver": perguntas sobre dinheiro. "filtro" = {"mes":"AAAA-MM" ou "","termo":"palavra do gasto, ex. uber" ou "","categoria":"","de":"AAAA-MM-DD" ou "","ate":"AAAA-MM-DD" ou "","foco":"saldo"|"conferir"|"hoje"|"gastos"|"contas"|"resumo"|"previsao"|"guardado"|"receber"|"simular","valor":número (só em simular)}. "hoje" = quanto pode gastar hoje; "conferir" = por que o saldo está negativo / onde está contando errado / o que gastou a mais; "previsao" = como o mês vai fechar; "guardado" = quanto tem guardado; "receber" = quem deve a ele; "simular" = "posso gastar 120 num tênis?" / "dá pra comprar X de 200?". O app calcula; deixe "resposta" vazia.
 - "gasto_corrigir": ele corrige um valor ou nome que acabou de lançar ("não, foi 50", "na verdade foi 32", "o lanche foi 50 e não 25", "corrige o último para 50"): "valor" = número certo; "termo" = nome do gasto se ele disser qual (senão vazio); "descricao" = nome novo se ele corrigir o nome. Nunca lance um gasto novo para uma correção.
 - "gasto_apagar": apagar lançamentos ("apaga o último gasto", "tira o uber de ontem", "lancei errado"): "ids" de CONTEXTO.financas.ultimos.
 - "financas_abrir": ele quer ver/abrir as finanças ou a planilha.
@@ -863,6 +917,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     /* "posso gastar 120 num tênis?" */
     if ((g = t.match(/^(?:eu )?(?:posso|consigo|da pra|da para|daria pra|daria para|tenho como) (?:gastar|comprar|pagar|torrar)\b.*?(?:r\$\s*)?(\d+(?:[.,]\d{1,2})?)/)))
       return { acao: "financas_ver", filtro: { foco: "simular", valor: F.num(g[1]) } };
+    if (/\b(por ?que|porque|como)\b.*\b(saldo|livre|conta|financas|mes)\b.*\b(negativ|vermelho|estour|passou)|\b(negativ|vermelho)\b.*\b(por ?que|porque)\b|^(onde|o que) (eu )?(estou|to|tô|esta|ta) (gastando|contando)( a mais| errado)|^confere (o |meu )?(saldo|financas|mes)|^(onde|o que) (esta|ta) (contando|contado) errado/.test(t)) return { acao: "financas_ver", filtro: { foco: "conferir" } };
     if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para) gastar hoje|^quanto (tenho|posso usar) (pra|para) (gastar )?hoje|^meu limite de hoje/.test(t)) return { acao: "financas_ver", filtro: { foco: "hoje" } };
     if (/^(quanto|qto)( que)?( eu)?( ainda)? (posso|consigo|da pra|da para|tenho (pra|para)) gastar|^quanto (me )?(sobrou|sobra|resta|ainda tenho)|^(qual (e )?)?(o )?meu saldo|^saldo do mes$|^quanto (eu )?(ainda )?tenho( ainda)?( pra gastar| para gastar| disponivel| livre| no mes| esse mes| este mes)?$/.test(t))
       return { acao: "financas_ver", filtro: { foco: "saldo" } };
@@ -952,7 +1007,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
               if (a && a.usado > 0) {
                 const inteira = !(antesAb > 0) && a.pago && !(a.sobra > 0) && Math.abs(a.usado - F.num(g.valor)) < 0.005; // pagou a conta inteira de uma vez
                 let sobra = null;
-                if (a.sobra > 0) { sobra = F.lancar({ tipo: "despesa", valor: a.sobra, descricao: g.descricao || c.nome, categoria: g.categoria, data: g.data }); feitos.push(sobra); sobras.add(sobra.id); }
+                if (a.sobra > 0) { sobra = F.lancar({ tipo: "despesa", valor: a.sobra, descricao: g.descricao || c.nome, categoria: g.categoria, data: g.data }); feitos.push(sobra); sobras.add(sobra.id); F.ignorarSuspeita("conta:" + sobra.id); }
                 if (inteira) pagas.push(Object.assign({}, c, { valor: a.usado }));
                 abates.push(Object.assign(a, { inteira, mes: m2, valorAntes: antes, desc: g.descricao, data: g.data || J.agora().data, sobraId: sobra && sobra.id }));
                 return;
@@ -1170,11 +1225,11 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
             F.desfazerAbate(u.mes, u.id, u.abId, u.valorAntes);
             const so = u.sobraId && F.obter(u.sobraId);
             const n = so ? F.alterar(so.id, { valor: r2(so.valor + u.usado) }) : F.lancar({ tipo: "despesa", valor: u.usado, descricao: u.desc, data: u.data });
-            lembrarUltima({ tipo: "lanc", id: n.id });
+            lembrarUltima({ tipo: "lanc", id: n.id }); F.ignorarSuspeita("conta:" + n.id);
             const x = (F.plano(u.mes, false) || { fixas: [] }).fixas.find((y) => y.id === u.id);
             return dizer(`Certo, senhor: ${n.descricao}, ${F.brl(n.valor)}, ficou como gasto a mais${x ? `, e a conta ${x.nome} voltou a ter ${F.brlF(F.restante(x))} para pagar` : ""}.` + fraseSaldo(F.resumo(mes)));
           }
-          if (l) { lembrarUltima({ tipo: "lanc", id: l.id }); if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha(); return dizer(`Certo, senhor: ${l.descricao}, ${F.brl(l.valor)}, fica como gasto a mais.` + fraseSaldo(F.resumo(mes))); }
+          if (l) { F.ignorarSuspeita("conta:" + l.id); lembrarUltima({ tipo: "lanc", id: l.id }); if (J.ui && J.ui.fecharFolha) J.ui.fecharFolha(); return dizer(`Certo, senhor: ${l.descricao}, ${F.brl(l.valor)}, fica como gasto a mais.` + fraseSaldo(F.resumo(mes))); }
           return dizer("Qual gasto, senhor?");
         }
         if (!l) return dizer(u && u.tipo === "abate" ? "Esse gasto já foi abatido da conta fixa, senhor." : "Qual gasto devo abater de uma conta fixa, senhor?");
@@ -1218,6 +1273,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
     const rs = F.resumo(mes), nm = F.nomeMes(mes).toLowerCase();
     const foco = f.foco || (f.termo || f.categoria || f.de ? "gastos" : "saldo");
     const semPlano = !rs.plano && !rs.lancs.length;
+    if (foco === "conferir") { if (J.ui && J.ui.abrirFolha) setTimeout(() => abrirConferir(mes), 400); return F.fraseConferir(mes); }
     if (foco === "guardado") {
       const ms = F.metas(), pp = F.saldoPoupanca(), tot = F.totalGuardado();
       if (!tot && !ms.length) return "Ainda não há nada guardado registrado, senhor. Quando guardar, é só me dizer: \"guardei 100 na poupança\".";
@@ -1561,8 +1617,37 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
       el("span", { class: "fx-fecha-txt" }, el("b", { text: `${F.nomeMes(f.mes)} fechou ${bom ? `com ${F.brl(f.sobra)} sobrando` : `${F.brl(-f.sobra)} acima do limite`}` }),
         el("small", { text: `Gastos do dia a dia: ${F.brl(f.gasto)} de ${F.brl(f.livre)}${f.guardou ? ` · guardou ${F.brl(f.guardou)}` : ""}` })));
   }
+  /* card "por que está negativo": aparece quando o saldo fica negativo ou há algo contado duas vezes */
+  function conferirCard(mes) {
+    const k = F.conferir(mes);
+    if (k.rs.saldo >= 0 && !k.suspeitos.length) return null;
+    return el("button", { class: "card fx-fecha neg", type: "button", onclick: () => abrirConferir(mes) },
+      el("span", { class: "fx-in-ico", text: k.suspeitos.length ? "🔎" : "📉" }),
+      el("span", { class: "fx-fecha-txt" }, el("b", { text: k.suspeitos.length ? `${k.suspeitos.length === 1 ? "1 gasto pode estar" : k.suspeitos.length + " gastos podem estar"} contado${k.suspeitos.length > 1 ? "s" : ""} duas vezes` : "Por que o saldo está negativo?" }),
+        el("small", { text: "Toque para ver a conta do mês e corrigir" })));
+  }
+  function abrirConferir(mes) {
+    const k = F.conferir(mes), rs = k.rs;
+    const corpo = el("div", { class: "form" });
+    const linha = (rot, v, cls) => el("div", { class: "fn-conta-linha " + (cls || "") }, el("span", { text: rot }), el("b", { text: v }));
+    corpo.append(el("div", { class: "card fx-conf-calc" },
+      linha("Renda do mês", F.brl(rs.renda)), linha("− Contas fixas (separado)", F.brl(rs.fixas)), linha("− Cartão", F.brl(rs.cartao)), linha("− Poupança", F.brl(rs.poupanca)),
+      linha("= Livre para gastar", F.brl(rs.livre), "sub"), linha("− Gastos do dia a dia", F.brl(rs.gasto)), linha("= Saldo", F.brl(rs.saldo), "total" + (rs.saldo < 0 ? " neg" : ""))));
+    if (k.obs.length) corpo.append(el("div", { class: "fx-ins" }, ...k.obs.map((o) => el("div", { class: "fx-in t-info" }, el("span", { class: "fx-in-ico", text: "ℹ️" }), el("p", { text: o })))));
+    if (k.suspeitos.length) {
+      corpo.append(el("p", { class: "fn-dica", text: "Pode estar contado duas vezes. Confira e toque para corrigir:" }));
+      k.suspeitos.forEach((s) => {
+        const sim = s.tipo === "conta" ? (s.jaAbatido ? "Tirar dos Gastos" : "É da conta: abater") : s.tipo === "poupanca" ? "É a poupança do mês" : "Apagar o repetido";
+        corpo.append(el("div", { class: "fx-sus card" }, el("p", { text: s.texto }), el("div", { class: "botoes" },
+          el("button", { class: "btn", type: "button", text: s.tipo === "duplicado" ? "São dois gastos" : "É gasto a mais", onclick: () => { F.ignorarSuspeita(s.chave); abrirConferir(mes); } }),
+          el("button", { class: "btn primario", type: "button", text: sim, onclick: () => { const r = F.resolverSuspeita(s); J.vibrar(12); if (r) J.ui.toast(r.texto); abrirConferir(mes); } }))));
+      });
+    } else corpo.append(el("p", { class: "fn-dica", text: rs.saldo < 0 ? "Não achei gasto contado duas vezes. O negativo vem dos gastos do dia a dia acima do livre (veja a aba Gastos)." : "Tudo certo: nada contado duas vezes." }));
+    J.ui.abrirFolha("Conferir o mês", corpo);
+  }
+  F._abrirConferir = abrirConferir;
   function telaResumo(rs) {
-    const out = [heroi(rs), fechamentoCard(rs)];
+    const out = [heroi(rs), conferirCard(rs.mes), fechamentoCard(rs)];
     if (!rs.futuro) out.push(lancamentoRapido(), el("p", { class: "fn-dica", text: "Ou fale: \"gastei 25 no lanche\", \"paguei o convênio\", \"posso gastar 120 num tênis?\"" }));
     out.push(insightsCard(rs.mes));
     const ev = F.cfg().eventuais;
@@ -1624,7 +1709,7 @@ Para essas ações, inclua no JSON os campos "gastos" e "conta".`;
           const a = F.moverParaConta(l.id, c.id, !!c.pago); J.ui.fecharFolha(); J.vibrar(12);
           if (a && a.usado > 0) J.ui.toast(`Abatido de ${c.nome}. Livre no mês: ${F.brl(livre())}`);
         })),
-        opc("➕", "Gasto a mais", `Fica nos gastos do dia a dia. Livre no mês agora: ${F.brl(livre())}`, () => J.ui.fecharFolha())));
+        opc("➕", "Gasto a mais", `Fica nos gastos do dia a dia. Livre no mês agora: ${F.brl(livre())}`, () => { F.ignorarSuspeita("conta:" + l.id); J.ui.fecharFolha(); })));
     J.ui.abrirFolha("De onde é esse gasto?", corpo);
   }
   F._abrirDuvida = abrirDuvida;

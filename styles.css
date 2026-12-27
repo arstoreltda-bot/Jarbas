@@ -506,3 +506,6 @@ body.teclado .folha-caixa{padding-bottom:18px;max-height:calc(var(--altura) - 8p
 .fx-sim-rend .pos,.fx-cofre-meta.pos{color:var(--ok)}
 .fx-sim .campo[hidden]{display:none}
 .fx-abater{display:grid;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid var(--linha,rgba(0,0,0,.08))}
+.fx-conf-calc{display:grid;gap:8px;padding:14px}
+.fx-sus{display:grid;gap:10px;padding:12px 14px}
+.fx-sus p{margin:0;line-height:1.4}
